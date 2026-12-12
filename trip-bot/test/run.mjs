@@ -503,14 +503,14 @@ assert(sent.filter((x) => x.method === 'sendMessage').at(-2).p.reply_markup.inli
 assert(lastText().startsWith('🔎') && sqlite.prepare(`SELECT COUNT(*) c FROM jobs WHERE kind = 'search_offers' AND trip_id = ? AND done_at IS NULL`).get(sTrip).c === 1, 'approve queues a search, not a message to an agent');
 await cron(); show('cron: search');
 assert(geminiCalls.includes('search+google') && status().status === 'offers', 'search runs with Google Search and shows options (no clarification round)');
-assert(lastText().includes('aviasales.uz/search/TAS1212IST15121?marker=12345') && lastText().includes('booking.com/searchresults.html?ss=Grand+Levent%2C+Istanbul') && !lastText().includes('uzairways.com') && !lastText().includes('grandlevent.example') && !lastText().includes('google.com'), 'options link to Aviasales (with the affiliate marker) and a Booking.com search for that hotel by name, never page URLs Gemini wrote');
+assert(lastText().includes('aviasales.uz/search/TAS1212IST15121?marker=12345') && lastText().includes('booking.com/searchresults.html?ss=Levent%2C+Istanbul') && !/ss=(Grand|Sisli|Levent\+Residence)/.test(lastText()) && !lastText().includes('uzairways.com') && !lastText().includes('grandlevent.example') && !lastText().includes('google.com'), 'options link to Aviasales (with the affiliate marker) and a Booking.com search of his area, never a hotel by name or page URLs Gemini wrote');
 assert(lastText().includes('Narxlar taxminiy'), 'without Aviasales data the card says the prices are approximate');
 assert(!lastText().includes('turkishairlines.com'), 'a bare home page (airline site with nothing filled in) is not shown');
 assert(lastText().includes('450 USD (✈️ 300 + 🏨 50/kecha)') && !/narxi nomaʼlum \(/.test(lastText()), 'only flight and hotel prices given: the total is computed (no "price unknown" next to prices)');
 assert(lastText().includes('1 450 USD (✈️ 412 + 🏨 346/kecha)'), 'the total is split into the flight (as on Aviasales) and the hotel per night');
 delete env.TRAVELPAYOUTS_MARKER;
 assert(!sent.slice(-6).some((x) => (x.p.text || '').includes('Bot → agent')), 'nothing is mirrored to an agent');
-assert(lastText().includes('ss=Sisli+Park%2C+Istanbul&amp;checkin=2026-12-12&amp;checkout=2026-12-15'), 'hotel search: the hotel by name, in its city, with the dates');
+assert(lastText().includes('ss=Levent%2C+Istanbul&amp;checkin=2026-12-12&amp;checkout=2026-12-15') && lastText().includes('nflt=oos%3D1'), 'hotel search: his area, the stay dates, only hotels with rooms for those dates');
 await tap(`ch:${sTrip}:0`); show('search mode: choose');
 assert(status().status === 'chosen' && lastKb().includes('"url":"https://www.aviasales.uz/search/TAS1212IST15121') && lastKb().includes(`bk:${sTrip}`), 'choosing shows booking links (Aviasales first) and "I booked it"');
 n0 = sent.length;
@@ -539,7 +539,7 @@ assert(lastKb().includes(`bl:${sTrip}`) && !lastKb().includes('aw:'), 'card: boo
   assert(ro.length === 2 && ro[0].airline === 'Uzbekistan Airways · HY 271' && lastText().includes('12-noyabr, 07:40') && lastText().includes('toʻgʻri reys') && lastText().includes('412 USD'), 'the option shows the real flight, its date and time, stops and price');
   assert(ro[1].airline === 'Turkish Airlines · TK 371' && lastText().includes('14-noyabr (+2), 09:15') && lastText().includes('17-noyabr (+2)') && lastText().includes('yaqin kunlardagi reyslar ham qoʻshildi'), 'one flight on his day: nearby days added, each date marked');
   assert(lastText().includes('aviasales.uz/search/TAS1211IST15111?marker=12345') && !lastText().includes('Bagaj:') && !lastText().includes('Bekor qilish:'), 'Aviasales link for exactly those dates; no guessed baggage or refund terms');
-  assert(lastText().includes('ss=Istanbul&amp;checkin=2026-11-12&amp;checkout=2026-11-15') && lastText().includes('nflt=class%3D5&amp;order=bayesian_review_score">5★</a>') && lastText().includes('class%3D4') && lastText().includes('Booking.com’da shu kunlar uchun'), 'hotels: Booking.com searches for his area and stay dates, by star level (no hotel names from Gemini)');
+  assert(lastText().includes('ss=Istanbul&amp;checkin=2026-11-12&amp;checkout=2026-11-15') && lastText().includes('nflt=oos%3D1%3Bclass%3D5&amp;order=bayesian_review_score">5★</a>') && lastText().includes('class%3D4') && lastText().includes('Booking.com’da shu kunlar uchun'), 'hotels: Booking.com searches for his area and stay dates, by star level (no hotel names from Gemini)');
   r = await realTrip('2026-11-12', null); show('real fares: no return date');
   assert(lastText().includes('12-noyabr – 13-noyabr') && lastText().includes('1 kecha koʻrsatildi') && lastText().includes('checkin=2026-11-12&amp;checkout=2026-11-13'), 'no return date: hotels and Booking.com for the arrival night, and it says so');
   r = await realTrip('2026-11-13', '2026-11-16'); show('real fares: nearest dates');

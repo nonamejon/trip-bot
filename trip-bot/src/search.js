@@ -19,20 +19,20 @@ const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 // ---------- links ----------
 export const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\/[^\s"<>]+$/.test(u) && u.length < 1500 ? u : null);
 
-// A Booking.com search: for a hotel by name when given ("Hilton Urumqi, Urumqi"), else the area. With dates when
-// both are known; without a return date it opens the search without dates (always a working page).
+// A Booking.com search for the city (or the area he wants) and the stay dates, listing only properties with rooms
+// for those dates (oos=1). Never a search by one hotel's name: Booking.com then jumps straight to that hotel's page,
+// even when it has no rooms for his dates (seen 2026-12-12: "Not available on our site for your dates").
 // opts: { stars: 5 } keeps that star level, sorted by guest rating.
-export function bookingComUrl(f, o = {}, hotel = null, opts = {}) {
+export function bookingComUrl(f, o = {}, opts = {}) {
   const inDate = isDate(o.date_out) ? o.date_out : f.date_from;
   const outDate = isDate(o.date_back) ? o.date_back : f.date_to;
-  const city = f.destination_en || f.destination;
-  const name = hotel ? String(hotel).replace(/\s*[,(·-]?\s*\d(\.\d)?\s*(\*|yulduz\w*|звезд\w*|stars?)\)?/gi, '').trim() : null;
-  const ss = name ? (city && !name.toLowerCase().includes(String(city).toLowerCase()) ? `${name}, ${city}` : name) : (f.area_en || city);
+  const ss = f.area_en || f.destination_en || f.destination;
   if (!ss) return null;
   const p = new URLSearchParams({ ss });
   if (isDate(inDate) && isDate(outDate) && outDate > inDate) { p.set('checkin', inDate); p.set('checkout', outDate); }
   p.set('group_adults', String(f.travelers || 1)); p.set('no_rooms', '1'); p.set('selected_currency', 'USD');
-  if (opts.stars) { p.set('nflt', `class=${opts.stars}`); p.set('order', 'bayesian_review_score'); }
+  p.set('nflt', ['oos=1', opts.stars ? `class=${opts.stars}` : null].filter(Boolean).join(';'));
+  if (opts.stars) p.set('order', 'bayesian_review_score');
   return `https://www.booking.com/searchresults.html?${p}`;
 }
 

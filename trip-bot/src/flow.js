@@ -147,7 +147,7 @@ function compareRealText(env, L, lang, t, out) {
   const h = f.hotels;
   if (h && h.checkin && h.checkout) {
     const span = { date_out: h.checkin, date_back: h.checkout };
-    const link = (label, stars) => `<a href="${href(bookingComUrl(f, span, null, { stars }))}">${label}</a>`;
+    const link = (label, stars) => `<a href="${href(bookingComUrl(f, span, { stars }))}">${label}</a>`;
     out.push('', L.hotelsTitle(`${dshort(h.checkin, lang)} – ${dshort(h.checkout, lang)}`, esc(f.area_en || f.destination_en || f.destination || '')),
       `🔗 ${link('5★', 5)} · ${link('4★', 4)} · ${link('3★', 3)} · ${link(L.hotelsAll, null)}`);
     if (h.assumed) out.push(L.hotelOneNight);
@@ -171,11 +171,11 @@ const isAviasales = (u) => { try { return /(^|\.)aviasales\.(uz|ru|com|kz|kg|by|
 function optionLinks(env, L, t, o) {
   if (o.src === 'aviasales') { // Aviasales for exactly this option's dates; Booking.com only when the stay dates are known
     const stay = o.checkin ? { date_out: o.checkin, date_back: o.checkout } : null;
-    return [['Aviasales', o.flight_link], ['Booking.com', stay ? bookingComUrl(t.fields, stay, o.hotel || null) : null]].filter(([, u]) => u);
+    return [['Aviasales', o.flight_link], ['Booking.com', stay ? bookingComUrl(t.fields, stay) : null]].filter(([, u]) => u);
   }
   const flight = safeUrl(o.flight_link);
   const avia = flight && isAviasales(flight) && (Number(t.fields.travelers) || 1) <= 1 ? flight : aviasalesUrl(env, t.fields, o);
-  return [['Aviasales', avia], ['Booking.com', o.hotel ? bookingComUrl(t.fields, o, o.hotel) : null]].filter(([, u]) => u);
+  return [['Aviasales', avia], ['Booking.com', o.hotel ? bookingComUrl(t.fields, o) : null]].filter(([, u]) => u);
 }
 // A site's home page ("https://www.csair.com", ".../en/") opens nothing useful: only links to a specific page are shown.
 // Home-page paths: "/", "/en", "/en-int/", "/uz/ru/", "/index.html", "/home"; tracking-only queries (utm_*) do not count.
