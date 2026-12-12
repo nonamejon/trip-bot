@@ -464,6 +464,13 @@ assert(newFeed && newFeed !== feedUrl && (await worker.fetch(new Request(feedUrl
 const tzE = { TZ_OFFSET_MIN: '300' };
 assert(nextDue(tzE, Date.parse('2027-01-31T04:00:00Z'), 'monthly') === Date.parse('2027-02-28T04:00:00Z'), 'monthly repeat keeps to the month end');
 assert(nextDue(tzE, Date.parse('2026-11-06T04:00:00Z'), 'weekdays') === Date.parse('2026-11-09T04:00:00Z'), 'weekday repeat skips the weekend');
+{ // the whole year in one message: repeating reminders once, days grouped by month
+  sqlite.prepare('INSERT INTO user_reminders (owner_id, text, due_at, repeat, created_at) VALUES (?, ?, ?, ?, ?)').run(111, 'Vitamin', Date.now() + 3600e3, 'daily', Date.now());
+  const n1 = sent.length;
+  await tap('ag:y'); show('agenda: year');
+  const year = sent.slice(n1).filter((x) => x.method === 'sendMessage');
+  assert(year.length === 1 && year[0].p.text.includes(O.uz.repeatsTitle) && (year[0].p.text.match(/Vitamin/g) || []).length === 1 && /🗓 (Noyabr|Dekabr) 2026/.test(year[0].p.text), 'year view: one message, a daily reminder listed once, days grouped by month');
+}
 
 assert(sqlite.prepare(`SELECT COUNT(*) c FROM chat_log WHERE dir = 'out'`).get().c > 50 && sqlite.prepare(`SELECT COUNT(*) c FROM chat_log WHERE text LIKE '%FA1234567%'`).get().c === 0, 'both sides of the chat are logged, the passport never');
 // flexible dates: no invented date, nothing blocks, the agent is asked for the cheapest dates
@@ -528,11 +535,11 @@ assert(lastKb().includes(`bl:${sTrip}`) && !lastKb().includes('aw:'), 'card: boo
   };
   let r = await realTrip('2026-11-12', '2026-11-15'); show('real fares: exact date');
   const ro = JSON.parse(sqlite.prepare('SELECT offers FROM trips WHERE id = ?').get(r.id).offers);
-  assert(status().status === 'offers' && !r.gem.some((g) => g.startsWith('search')) && r.gem.includes('hotels'), 'real fares: flights built in code (Gemini only suggests hotels)');
+  assert(status().status === 'offers' && r.gem.length === 0, 'real fares: flights and hotel links built in code (no Gemini call, nothing invented)');
   assert(ro.length === 2 && ro[0].airline === 'Uzbekistan Airways · HY 271' && lastText().includes('12-noyabr, 07:40') && lastText().includes('toʻgʻri reys') && lastText().includes('412 USD'), 'the option shows the real flight, its date and time, stops and price');
   assert(ro[1].airline === 'Turkish Airlines · TK 371' && lastText().includes('14-noyabr (+2), 09:15') && lastText().includes('17-noyabr (+2)') && lastText().includes('yaqin kunlardagi reyslar ham qoʻshildi'), 'one flight on his day: nearby days added, each date marked');
   assert(lastText().includes('aviasales.uz/search/TAS1211IST15111?marker=12345') && !lastText().includes('Bagaj:') && !lastText().includes('Bekor qilish:'), 'Aviasales link for exactly those dates; no guessed baggage or refund terms');
-  assert(lastText().includes('ss=Grand+Levent%2C+Istanbul&amp;checkin=2026-11-12&amp;checkout=2026-11-15') && lastText().includes('</a> 5★ · Levent · ~180 USD/kecha') && lastText().includes('taxminiy'), 'hotels: separate list, Booking.com by name with the stay dates, prices marked approximate');
+  assert(lastText().includes('ss=Istanbul&amp;checkin=2026-11-12&amp;checkout=2026-11-15') && lastText().includes('nflt=class%3D5&amp;order=bayesian_review_score">5★</a>') && lastText().includes('class%3D4') && lastText().includes('Booking.com’da shu kunlar uchun'), 'hotels: Booking.com searches for his area and stay dates, by star level (no hotel names from Gemini)');
   r = await realTrip('2026-11-12', null); show('real fares: no return date');
   assert(lastText().includes('12-noyabr – 13-noyabr') && lastText().includes('1 kecha koʻrsatildi') && lastText().includes('checkin=2026-11-12&amp;checkout=2026-11-13'), 'no return date: hotels and Booking.com for the arrival night, and it says so');
   r = await realTrip('2026-11-13', '2026-11-16'); show('real fares: nearest dates');

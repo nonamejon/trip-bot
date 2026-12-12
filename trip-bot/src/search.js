@@ -21,7 +21,8 @@ export const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\/[^\s"<>]+$/
 
 // A Booking.com search: for a hotel by name when given ("Hilton Urumqi, Urumqi"), else the area. With dates when
 // both are known; without a return date it opens the search without dates (always a working page).
-export function bookingComUrl(f, o = {}, hotel = null) {
+// opts: { stars: 5 } keeps that star level, sorted by guest rating.
+export function bookingComUrl(f, o = {}, hotel = null, opts = {}) {
   const inDate = isDate(o.date_out) ? o.date_out : f.date_from;
   const outDate = isDate(o.date_back) ? o.date_back : f.date_to;
   const city = f.destination_en || f.destination;
@@ -31,6 +32,7 @@ export function bookingComUrl(f, o = {}, hotel = null) {
   const p = new URLSearchParams({ ss });
   if (isDate(inDate) && isDate(outDate) && outDate > inDate) { p.set('checkin', inDate); p.set('checkout', outDate); }
   p.set('group_adults', String(f.travelers || 1)); p.set('no_rooms', '1'); p.set('selected_currency', 'USD');
+  if (opts.stars) { p.set('nflt', `class=${opts.stars}`); p.set('order', 'bayesian_review_score'); }
   return `https://www.booking.com/searchresults.html?${p}`;
 }
 
@@ -74,22 +76,6 @@ Use only airlines that really fly this route and real hotels. Plain text, no mar
 }
 
 // Cron job: search, then hand the text to the normal parsing and comparison.
-// Hotels for the stay, from Google Search: names only from what Gemini found; prices labelled approximate.
-// Lines "Name | stars | area | price per night USD". Returns [] on any problem (the flights still go out).
-export async function suggestHotels(env, f, checkin, checkout) {
-  const where = f.area_en || f.destination_en || f.destination;
-  const prompt = `Use Google Search to find up to 3 real hotels in ${where} for ${checkin} to ${checkout}${f.hotel ? ` that fit this wish: "${f.hotel}"` : ''}${f.notes ? ` (trip notes: "${f.notes}")` : ''}.
-Different price levels if possible. Only hotels you actually found; if you are not sure, give fewer or none.
-Answer with one line per hotel, nothing else: name | stars (number) | area or landmark | typical price per night in USD (number)`;
-  try {
-    const text = await gemini(env, { prompt, tools: [{ google_search: {} }], temperature: 0.2, timeoutMs: 60000 });
-    return text.split('\n').map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').split('|').map((x) => x.trim()))
-      .filter((p) => p.length >= 4 && p[0] && p[0].length < 90)
-      .map(([name, stars, area, price]) => ({ name, stars: /^\d(\.\d)?$/.test(stars) ? +stars : null, area: area || null, price_night: Number(String(price).replace(/[^\d.]/g, '')) || null }))
-      .slice(0, 3);
-  } catch (e) { await reportError(env, e, 'hotels'); return []; }
-}
-
 export async function runSearch(env, job) {
   const t = await getTrip(env, job.trip_id);
   if (!t || t.status !== 'sent') return;
@@ -106,7 +92,9 @@ export async function runSearch(env, job) {
       const r = res.offers[res.recommended];
       const wantsHotel = !t.fields.one_way && !/mehmonxona kerak emas|отель не нужен|no hotel/i.test(`${t.fields.hotel || ''} ${t.fields.notes || ''}`);
       let hotels = null;
-      if (wantsHotel) hotels = { checkin: r.checkin, checkout: r.checkout, assumed: r.stay_assumed, list: await suggestHotels(env, t.fields, r.checkin, r.checkout) };
+      // Hotels: Booking.com's own search for his city (or area) and stay dates, by star level. Hotel names
+      // suggested by Gemini were not always listed on Booking.com under that name (the search then found nothing).
+      if (wantsHotel) hotels = { checkin: r.checkin, checkout: r.checkout, assumed: r.stay_assumed };
       t.fields.price_source = 'aviasales';
       return showSearchResults(env, t, res, hotels, wantsHotel);
     }

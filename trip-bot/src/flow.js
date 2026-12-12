@@ -147,8 +147,9 @@ function compareRealText(env, L, lang, t, out) {
   const h = f.hotels;
   if (h && h.checkin && h.checkout) {
     const span = { date_out: h.checkin, date_back: h.checkout };
-    const lines = (h.list || []).map((x) => `• <a href="${href(bookingComUrl(f, span, x.name))}">${esc(x.name)}</a>${x.stars ? ` ${x.stars}★` : ''}${x.area ? ` · ${esc(x.area)}` : ''}${x.price_night ? ` · ~${Math.round(x.price_night)} USD${L.perNight}` : ''}`);
-    out.push('', L.hotelsTitle(`${dshort(h.checkin, lang)} – ${dshort(h.checkout, lang)}`), ...lines, `🔗 <a href="${href(bookingComUrl(f, span))}">${L.hotelsAll}</a>`);
+    const link = (label, stars) => `<a href="${href(bookingComUrl(f, span, null, { stars }))}">${label}</a>`;
+    out.push('', L.hotelsTitle(`${dshort(h.checkin, lang)} – ${dshort(h.checkout, lang)}`, esc(f.area_en || f.destination_en || f.destination || '')),
+      `🔗 ${link('5★', 5)} · ${link('4★', 4)} · ${link('3★', 3)} · ${link(L.hotelsAll, null)}`);
     if (h.assumed) out.push(L.hotelOneNight);
   } else if (f.hotel_hint) out.push('', L.hotelNeedsDates);
   out.push('', `<i>${L.pricesAviasales} ${L.fareTerms}</i>`);
@@ -376,7 +377,7 @@ export async function handleOwnerMessage(env, msg) {
     case 'agenda': {
       const from = isDate(r.ag_from) ? r.ag_from : localISODate(env);
       let to = isDate(r.ag_to) && r.ag_to >= from ? r.ag_to : from;
-      if (to > addDaysISO(from, 30)) to = addDaysISO(from, 30);
+      if (to > addDaysISO(from, 366)) to = addDaysISO(from, 366); // up to a year, in one message
       return showAgenda(env, uid, chat, L, lang, from, to);
     }
     case 'reminders_list': return listReminders(env, uid, chat, L, lang);

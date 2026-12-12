@@ -558,8 +558,8 @@ Object.assign(O.uz, {
   fewFaresNote: (d) => `${d} uchun Aviasales’da shu reyslar topildi. Boshqalari ham boʻlishi mumkin — havoladagi jonli qidiruvda koʻrinadi.`,
   whyCheapDirect: 'eng arzon va toʻgʻri reys', whyDirect: 'toʻgʻri reys, qoʻnishsiz', whyCheapest: 'eng arzon narx', whyFewStops: 'kamroq qoʻnish, qulayroq yoʻl',
   fareTerms: 'Bagaj va qaytarish shartlari har bir tarifda farq qiladi — Aviasales’da koʻrsatilgan.',
-  hotelsTitle: (dates) => `🏨 <b>Mehmonxonalar</b> (${dates}; narxlar taxminiy)`,
-  hotelsAll: 'Booking.com’da barcha mehmonxonalar',
+  hotelsTitle: (dates, where) => `🏨 <b>Mehmonxonalar</b> · ${where} · ${dates}\nBooking.com’da shu kunlar uchun, mehmonlar bahosi boʻyicha:`,
+  hotelsAll: 'barchasi',
   hotelNeedsDates: '🏨 Qaytish sanasini yozsangiz, shu kunlar uchun mehmonxonalarni ham topib beraman.',
   noFaresFound: (route, d) => `Kechirasiz, Aviasales’da ${route} yoʻnalishi boʻyicha ${d} uchun saqlangan narxlar topilmadi. Taxminiy maʼlumot bermaslik uchun reyslarni oʻzim toʻqib chiqarmadim.\n\nQuyidagi havolada Aviasales jonli qidiruvi ochiladi, yoki sanani oʻzgartirib qayta qidirishim mumkin.`,
   btnLiveSearch: '🔎 Aviasales’da jonli qidiruv', btnChangeDates: '✏️ Sanani oʻzgartirish',
@@ -574,8 +574,8 @@ Object.assign(O.ru, {
   fewFaresNote: (d) => `На ${d} на Aviasales нашлись эти рейсы. Могут быть и другие — они видны в живом поиске по ссылке.`,
   whyCheapDirect: 'самый дешёвый и прямой', whyDirect: 'прямой рейс, без пересадок', whyCheapest: 'самая низкая цена', whyFewStops: 'меньше пересадок, удобнее',
   fareTerms: 'Багаж и условия возврата зависят от тарифа — они указаны на Aviasales.',
-  hotelsTitle: (dates) => `🏨 <b>Отели</b> (${dates}; цены примерные)`,
-  hotelsAll: 'все отели на Booking.com',
+  hotelsTitle: (dates, where) => `🏨 <b>Отели</b> · ${where} · ${dates}\nНа Booking.com на эти даты, по оценкам гостей:`,
+  hotelsAll: 'все',
   hotelNeedsDates: '🏨 Напишите дату возвращения — подберу и отели на эти дни.',
   noFaresFound: (route, d) => `Извините, на Aviasales нет сохранённых цен по направлению ${route} на ${d}. Чтобы не давать недостоверных данных, я не стал придумывать рейсы.\n\nПо ссылке ниже откроется живой поиск Aviasales, или я могу поискать на другие даты.`,
   btnLiveSearch: '🔎 Живой поиск на Aviasales', btnChangeDates: '✏️ Изменить даты',
@@ -588,3 +588,13 @@ O.ru.cityHint = 'Выберите ниже или нажмите «Другой 
 O.uz.notUnderstood = 'Kechirasiz, bu javobni tushunmadim.';
 O.ru.notUnderstood = 'Извините, не понял ответ.';
 O.ru.field.city = 'в какой город';
+
+// Calendar: the whole year in one message
+O.uz.btnYear = '🗓 Yil'; O.ru.btnYear = '🗓 Год';
+O.uz.repeatsTitle = '🔁 Takroriy eslatmalar'; O.ru.repeatsTitle = '🔁 Повторяющиеся напоминания';
+const MONTHS = {
+  uz: ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avgust', 'Sentabr', 'Oktabr', 'Noyabr', 'Dekabr'],
+  ru: ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'],
+};
+O.uz.monthName = (iso) => `${MONTHS.uz[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
+O.ru.monthName = (iso) => `${MONTHS.ru[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;

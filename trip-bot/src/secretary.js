@@ -3,7 +3,7 @@
 
 import {
   MIN, HOUR, DAY, one, all, run, claim, sendOrRelease, logEvent, esc, fmtLocal, hmLocal, localToUtc, localISODate, tz,
-  setMode, strings, dayStart, addDaysISO, dayLabel, getTrip, isUser, userIds,
+  setMode, strings, dayStart, addDaysISO, dayLabel, dshort, getTrip, isUser, userIds,
 } from './util.js';
 import { send, sendLong, kb, tgUpload, whileTyping } from './telegram.js';
 import { translate, writeLetter, reviseLetter } from './gemini.js';
@@ -20,7 +20,7 @@ const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 export function secMenu(env, chat, L) {
   return send(env, chat, `${L.secTitle}\n\n${L.secHint}`, kb([
-    [[L.btnToday, 'ag:t'], [L.btnTomorrow, 'ag:m'], [L.btnWeek, 'ag:w']],
+    [[L.btnToday, 'ag:t'], [L.btnTomorrow, 'ag:m'], [L.btnWeek, 'ag:w'], [L.btnYear, 'ag:y']],
     [[L.btnReminders, 'rl'], [L.btnTranslate, 'sm:tr']],
     [[L.btnLetter, 'sm:lt'], [L.btnCalLink, 'cl']],
   ]));
@@ -79,8 +79,12 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
     else put(iso, e.start_at, `• ${hmLocal(env, e.start_at)}${e.end_at ? '–' + hmLocal(env, e.end_at) : ''} ${esc(e.title)}${e.location ? ` · 📍 ${esc(e.location)}` : ''}`);
   }
   // Reminders in the range; a repeating one appears on every day it fires (a daily pill: each day of the week).
+  // Over a long range (more than two weeks, up to a year) a repeating reminder is listed once instead.
+  const long = (Date.parse(toISO) - Date.parse(fromISO)) / 864e5 > 14;
+  const repeats = [];
   const rems = await all(env, 'SELECT * FROM user_reminders WHERE owner_id = ? AND done = 0 AND due_at < ? ORDER BY due_at', uid, to);
   for (const r of rems) {
+    if (long && r.repeat !== 'none') { repeats.push(`• 🔁 ${L.repeatWord[r.repeat] || ''}, ${hmLocal(env, r.due_at)} — ${esc(r.text)}`); continue; }
     for (let due = r.due_at, n = 0; due != null && due < to && n < 62; due = r.repeat === 'none' ? null : nextDue(env, due, r.repeat, r.anchor_day), n++) {
       if (due >= from) put(localISODate(env, due), due, `• ⏰ ${hmLocal(env, due)} ${esc(r.text)}${r.repeat !== 'none' ? ' 🔁' : ''}`);
     }
@@ -95,8 +99,20 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
     else if (isDate(f.date_from)) put(f.date_from, dayStart(env, f.date_from) - 2, `• ✈️ ${L.flightWord}: ${route} (${t.code})`);
     if (isDate(f.date_to) && !f.one_way) put(f.date_to, dayStart(env, f.date_to) - 1, `• 🛬 ${L.back}: ${esc(f.destination || '?')} → ${esc(f.origin || L.origin)} (${t.code})`);
   }
-  if (!days.size) return null;
+  if (!days.size && !repeats.length) return null;
   const today = localISODate(env), tomorrow = addDaysISO(today, 1);
+  if (long) { // one message: the repeating reminders, then each month with its days
+    const out = [`<b>📅 ${dshort(fromISO, lang)} ${fromISO.slice(0, 4)} – ${dshort(toISO, lang)} ${toISO.slice(0, 4)}</b>`];
+    if (repeats.length) out.push('', `<b>${L.repeatsTitle}</b>`, ...repeats);
+    let month = '';
+    for (const iso of [...days.keys()].sort()) {
+      if (iso.slice(0, 7) !== month) { month = iso.slice(0, 7); out.push('', `<b>🗓 ${L.monthName(iso)}</b>`); }
+      const name = iso === today ? `${L.today}, ` : iso === tomorrow ? `${L.tomorrow}, ` : '';
+      for (const [, line] of days.get(iso).sort((a, b) => a[0] - b[0])) out.push(`• ${name}${dshort(iso, lang)}: ${line.replace(/^• /, '')}`);
+    }
+    if (!days.size) out.push('', L.agendaEmpty);
+    return { text: out.join('\n'), events: evs };
+  }
   const blocks = [...days.keys()].sort().map((iso) => {
     const name = iso === today ? `${L.today}, ` : iso === tomorrow ? `${L.tomorrow}, ` : '';
     return `<b>📅 ${name}${dayLabel(iso, lang)}</b>\n` + days.get(iso).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join('\n');
@@ -106,7 +122,7 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
 
 export async function showAgenda(env, uid, chat, L, lang, fromISO, toISO) {
   const a = await agenda(env, uid, L, lang, fromISO, toISO);
-  const rows = [[[L.btnToday, 'ag:t'], [L.btnTomorrow, 'ag:m'], [L.btnWeek, 'ag:w']]];
+  const rows = [[[L.btnToday, 'ag:t'], [L.btnTomorrow, 'ag:m'], [L.btnWeek, 'ag:w'], [L.btnYear, 'ag:y']]];
   if (a) for (const e of a.events.slice(0, 6)) rows.push([[`🗑 ${e.all_day ? '' : hmLocal(env, e.start_at) + ' '}${short(e.title, 28)}`, `xd:${e.id}`]]);
   const range = fromISO === toISO ? dayLabel(fromISO, lang) : `${dayLabel(fromISO, lang)} – ${dayLabel(toISO, lang)}`;
   return sendLong(env, chat, a ? a.text : `<b>📅 ${range}</b>\n${L.agendaEmpty}`, kb(rows));
@@ -234,7 +250,7 @@ export async function handleSecCallback(env, { a, id, arg, uid, chat, L, lang, a
     case 'ag': {
       await answer();
       const from = id === 'm' ? addDaysISO(today, 1) : today;
-      await showAgenda(env, uid, chat, L, lang, from, id === 'w' ? addDaysISO(today, 6) : from);
+      await showAgenda(env, uid, chat, L, lang, from, id === 'w' ? addDaysISO(today, 6) : id === 'y' ? addDaysISO(today, 365) : from);
       return true;
     }
     case 'rl': await answer(); await listReminders(env, uid, chat, L, lang); return true;

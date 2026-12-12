@@ -30,6 +30,7 @@ const ROUTE = [
   ['arzonroq variant topib ber', trip('offers'), (r) => ['trip_note', 'trip'].includes(r.intent)],
   ['xitoyga 20 kuni uchishim kerak', trip('offers', 'Urumchi'), (r) => r.intent === 'trip'], // real case: became a wish on the Urumchi search
   ['toʻgʻri reys boʻlsin', trip('offers', 'Urumchi'), (r) => r.intent === 'trip_note'],
+  ['Kalendarni bitta xabarda toʻliq yillik qilib yubor', null, (r) => r.intent === 'agenda' && (Date.parse(r.ag_to) - Date.parse(r.ag_from)) / 864e5 >= 300], // real request: the whole year
   ['nihao', trip('collecting', 'Xitoy'), (r) => r.intent !== 'trip'], // a greeting is not an answer to "which city"
   ['asdfgh', trip('collecting', 'Xitoy'), (r) => r.intent !== 'trip'],
   ['Chengdu', trip('collecting', 'Xitoy'), (r) => r.intent === 'trip'], // any city, not only the buttons
