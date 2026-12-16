@@ -25,7 +25,8 @@ export function aviasalesUrl(env, f, o = {}) {
 // Real fares for the request: the cheapest, with direct flights preferred when he asked for them. Each fare:
 // { airline, flight_number, depart (local "YYYY-MM-DDTHH:MM"), back, transfers, back_transfers, duration_min,
 //   price (per person, as Aviasales gives it), travelers, price_total (all travelers), currency, link (one adult) }
-export async function fetchFares(env, f) {
+// opt.near: also read the days around exact dates (within 3 days), even when the dates themselves have enough flights.
+export async function fetchFares(env, f, opt = {}) {
   const token = env.TRAVELPAYOUTS_TOKEN;
   const from = iata(f.origin_iata) || 'TAS', to = iata(f.destination_iata);
   if (!token || !to) return [];
@@ -51,7 +52,7 @@ export async function fetchFares(env, f) {
     // Fewer than 3 different flights on the exact dates (often just one): add the closest dates in that month
     // (within 3 days each way) as alternatives, after the exact-date fares.
     const flightKey = (d) => `${d.airline}${d.flight_number}${String(d.departure_at).slice(0, 16)}`;
-    if (new Set(data.map(flightKey)).size < 3) {
+    if (opt.near || new Set(data.map(flightKey)).size < 3) {
       const near = (a, b) => Math.abs(Date.parse(a.slice(0, 10)) - Date.parse(b)) / 864e5;
       const seen = new Set(data.map(flightKey));
       const more = (await query(month(f.date_from), oneWay ? null : month(f.date_to)).catch(() => []))
@@ -70,7 +71,7 @@ export async function fetchFares(env, f) {
   }));
   // A flexible window: keep fares inside it.
   if (flexible) fares = fares.filter((x) => x.depart.slice(0, 10) >= f.window_from && (!f.window_to || (x.back || x.depart).slice(0, 10) <= f.window_to));
-  return fares.slice(0, 30);
+  return fares.slice(0, opt.near ? 60 : 30);
 }
 
 // ---------- options built from real fares only ----------
@@ -127,14 +128,18 @@ const addMinutesLocal = (local, min) => new Date(Date.parse(local + ':00Z') + mi
 
 // f: trip fields; fares: fetchFares(); W: { L, lang, dshort }. Returns { offers, recommended, why, note } (offers may be []).
 // Exact dates: only fares on his dates; if there are none, the closest dates (and the note says so).
-export function buildOptions(env, f, fares, W) {
+// opt.skip: flights he has already been shown (offer.key), left out when he asks for other options.
+// opt.cheaperThan: he asked for something cheaper than this total: flights up to 3 days off his dates that cost
+// less are shown (each marked with its date); the result then has cheaper: true.
+export const fareKey = (x) => `${x.flight_number || x.airline}|${x.depart}`;
+export function buildOptions(env, f, fares, W, opt = {}) {
   const { L, lang, dshort } = W;
   const exact = isDate(f.date_from);
-  const all0 = fares.filter((x) => isDate(x.depart.slice(0, 10)));
+  const all0 = fares.filter((x) => isDate(x.depart.slice(0, 10)) && !(opt.skip && opt.skip.has(fareKey(x))));
   // One per outbound flight (its cheapest fare, so the cheapest return with it), cheapest first.
   const uniq = (list) => {
     const m = new Map();
-    for (const x of [...list].sort((a, b) => a.price_total - b.price_total)) { const k = `${x.flight_number || x.airline}|${x.depart}`; if (!m.has(k)) m.set(k, x); }
+    for (const x of [...list].sort((a, b) => a.price_total - b.price_total)) { const k = fareKey(x); if (!m.has(k)) m.set(k, x); }
     return [...m.values()];
   };
   // Up to n: the cheapest, the one with the fewest stops, then the next cheapest.
@@ -148,8 +153,12 @@ export function buildOptions(env, f, fares, W) {
   };
   const outDiff = (x) => Math.abs(dayDiff(x.depart.slice(0, 10), f.date_from));
   const backDiff = (x) => (x.back && isDate(f.date_to) && !f.one_way ? Math.abs(dayDiff(x.back.slice(0, 10), f.date_to)) : 0);
-  let pick, note = null;
-  if (exact) {
+  let pick, note = null, cheaper = false;
+  if (exact && opt.cheaperThan != null) {
+    pick = uniq(all0.filter((x) => outDiff(x) <= 3 && backDiff(x) <= 3 && x.price_total < opt.cheaperThan)).slice(0, 3);
+    cheaper = pick.length > 0;
+  }
+  if (cheaper) { /* cheaper flights on the days around his dates */ } else if (exact) {
     // His dates first. Fewer than 3 flights on them: add the nearest days (up to 2 days off each way), each
     // marked with its date, and the note says so.
     const d = dshort(f.date_from, lang);
@@ -162,7 +171,7 @@ export function buildOptions(env, f, fares, W) {
       pick = [...pick, ...near];
     }
   } else pick = choose(uniq(all0), 3);
-  if (!pick.length) return { offers: [], recommended: null, why: null, note: null };
+  if (!pick.length) return { offers: [], recommended: null, why: null, note: null, cheaper: false };
 
   // His wishes: a direct flight, a time of day.
   const wish = `${f.flight_pref || ''} ${f.notes || ''}`.toLowerCase();
@@ -194,7 +203,7 @@ export function buildOptions(env, f, fares, W) {
     const mark = (d, want) => (exact && isDate(want) && d !== want ? ` (${dayDiff(d, want) > 0 ? '+' : ''}${dayDiff(d, want)})` : '');
     const offDay = mark(outDate, f.date_from);
     return {
-      src: 'aviasales', label: L.optionLabel(i + 1),
+      src: 'aviasales', key: fareKey(x), label: L.optionLabel(i + 1),
       airline: [airlineName(x.airline), x.flight_number || x.airline].filter(Boolean).join(' · '),
       outbound: `${dshort(outDate, lang)}${offDay}, ${x.depart.slice(11, 16)}${durText(x.duration_min) ? ' · ' + durText(x.duration_min) : ''}`,
       stops: stopsText(x.transfers),
@@ -206,5 +215,5 @@ export function buildOptions(env, f, fares, W) {
       flight_link: aviasalesUrl(env, f, { date_out: outDate, date_back: backDate }),
     };
   });
-  return { offers, recommended, why, note };
+  return { offers, recommended, why, note, cheaper };
 }

@@ -37,7 +37,7 @@ export async function download(env, fileId) {
 export async function send(env, chatId, text, extra = {}) {
   const m = await tg(env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
   // Keep the bot's side of each user's conversation (with its buttons) for context and debugging.
-  if (env.DB && isUser(env, chatId)) {
+  if (env.DB && !env.noChatLog && isUser(env, chatId)) {
     const btns = (extra.reply_markup?.inline_keyboard || []).flat().map((b) => b.text);
     const plain = String(text).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
     await env.DB.prepare('INSERT INTO chat_log (owner_id, dir, text, ts) VALUES (?, ?, ?, ?)')

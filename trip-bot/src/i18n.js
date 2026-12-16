@@ -423,7 +423,7 @@ Object.assign(O.uz, {
   btnBooked: '✅ Bron qildim', btnPickOther: '↩️ Boshqa variant tanlash', btnBookingLinks: '🔗 Bron havolalari',
   docSaved: (code) => `📎 Hujjat saqlandi (${code}).`,
   noAgentNote: 'Turagent ulanmagan. Bronni oʻzgartirish uchun bron qilgan saytingizdan foydalaning.',
-  stepsSearch: { sent: 'Variantlar qidirilmoqda', chosen: 'Bron qilishingiz kutilmoqda' },
+  stepsSearch: { sent: 'Variantlar qidirilmoqda', chosen: 'Bron qilishingiz kutilmoqda', booked: 'Bron qilindi' },
   statusWordSearch: { sent: 'qidirilmoqda', chosen: 'bron kutilmoqda' },
 });
 Object.assign(O.ru, {
@@ -439,7 +439,7 @@ Object.assign(O.ru, {
   btnBooked: '✅ Я забронировал', btnPickOther: '↩️ Выбрать другой вариант', btnBookingLinks: '🔗 Ссылки для брони',
   docSaved: (code) => `📎 Документ сохранён (${code}).`,
   noAgentNote: 'Турагент не подключён. Чтобы изменить бронь, используйте сайт, где бронировали.',
-  stepsSearch: { sent: 'Ищу варианты', chosen: 'Ждёт вашей брони' },
+  stepsSearch: { sent: 'Ищу варианты', chosen: 'Ждёт вашей брони', booked: 'Забронировано' },
   statusWordSearch: { sent: 'поиск', chosen: 'ждёт брони' },
 });
 
@@ -489,11 +489,11 @@ O.ru.perNight = '/ночь';
 // The trip took place: stop reminders
 Object.assign(O.uz, {
   btnFinishTrip: '✅ Safar yakunlandi (eslatmalarni toʻxtatish)',
-  tripFinished: (code, dest) => `Yaxshi, ${dest} safari (${code}) yakunlandi — u haqida boshqa eslatmayman. Oq yoʻl!`,
+  tripFinished: (code, dest) => `Yaxshi, ${dest} safari (${code}) yakunlandi — u haqida boshqa eslatmayman.`,
 });
 Object.assign(O.ru, {
   btnFinishTrip: '✅ Поездка состоялась (без напоминаний)',
-  tripFinished: (code, dest) => `Хорошо, поездка ${dest} (${code}) завершена — больше не напоминаю. Хорошей дороги!`,
+  tripFinished: (code, dest) => `Хорошо, поездка ${dest} (${code}) завершена — больше не напоминаю.`,
 });
 
 // Questions unrelated to trips or his work: a fixed, polite answer (no Gemini text)
@@ -512,7 +512,7 @@ Object.assign(O.uz, {
   reminderPast: 'Bu vaqt allaqachon oʻtib ketgan. Eslatmani qaysi vaqtga qoʻyib beray?',
   noTrip: 'Hozircha faol safaringiz yoʻq.',
   noCancel: 'Hozircha bekor qilinadigan safaringiz yoʻq.',
-  canRead: 'Matn, ovozli xabar, audio, dumaloq video, rasm yoki PDF yuborishingiz mumkin — barchasini tushunaman.',
+  canRead: 'Matn, ovozli xabar, audio, video, rasm, PDF, Word, Excel yoki PowerPoint fayl yuborishingiz mumkin — barchasini tushunaman.',
   tooLarge: 'Kechirasiz, bu fayl juda katta. 15 MB dan kichikroq fayl yuborsangiz, darhol koʻrib chiqaman.',
   optionGone: 'Kechirasiz, bu variant endi mavjud emas.',
   letterGone: 'Kechirasiz, bu xatni topa olmadim.',
@@ -533,7 +533,7 @@ Object.assign(O.ru, {
   reminderPast: 'Это время уже прошло. На какое время поставить напоминание?',
   noTrip: 'Сейчас активных поездок нет.',
   noCancel: 'Сейчас нет поездок для отмены.',
-  canRead: 'Можно присылать текст, голосовые, аудио, видеокружки, фото и PDF — я всё пойму.',
+  canRead: 'Можно присылать текст, голосовые, аудио, видео, фото, PDF, Word, Excel и PowerPoint — я всё пойму.',
   tooLarge: 'Извините, файл слишком большой. Пришлите, пожалуйста, файл до 15 МБ.',
   optionGone: 'Извините, этот вариант больше недоступен.',
   letterGone: 'Извините, не нашёл это письмо.',
@@ -620,3 +620,59 @@ Object.assign(O.ru, {
   importNone: 'Извините, не удалось разобрать отмеченные дни на изображении. Пожалуйста, пришлите более чёткое фото или напишите даты, например: «12, 15 и 20 января — поездка».',
   importAllPast: 'Все отмеченные дни на изображении уже прошли, поэтому я ничего не добавил.',
 });
+
+// Cancelling or moving an event he names in a message (secretary.changeEvent).
+Object.assign(O.uz, {
+  eventNotFound: 'Kechirasiz, kalendaringizda bunday tadbirni topa olmadim. Roʻyxatdan koʻrib chiqasizmi?',
+  eventDeleteAsk: 'Shu tadbirni kalendardan oʻchiraymi?',
+  eventWhichDelete: 'Qaysi birini oʻchiray?',
+  eventWhichMove: 'Qaysi birini koʻchiray?',
+  eventMoved: '✅ <b>Koʻchirildi</b>',
+  eventChanged: '✅ <b>Oʻzgartirildi</b>',
+  wasWhen: (w) => `Avval: ${w}`,
+  moveWhen: 'Qaysi kun va soatga koʻchiray?',
+  movePast: 'Kechirasiz, bu vaqt oʻtib ketgan koʻrinadi. Qaysi kun va soatga koʻchiray?',
+  btnKeep: 'Yoʻq, qolsin',
+});
+Object.assign(O.ru, {
+  eventNotFound: 'Извините, такого события в вашем календаре я не нашёл. Посмотрите список?',
+  eventDeleteAsk: 'Удалить это событие из календаря?',
+  eventWhichDelete: 'Какое из них удалить?',
+  eventWhichMove: 'Какое из них перенести?',
+  eventMoved: '✅ <b>Перенёс</b>',
+  eventChanged: '✅ <b>Изменил</b>',
+  wasWhen: (w) => `Было: ${w}`,
+  moveWhen: 'На какой день и время перенести?',
+  movePast: 'Извините, это время, кажется, уже прошло. На какой день и время перенести?',
+  btnKeep: 'Нет, оставить',
+});
+
+// He edited a message the bot had already answered (index.editedMessage).
+O.uz.editedNote = '✏️ Xabarni tahrirlaganingizni koʻrdim. Avvalgi matnga javob berib boʻlganman — iltimos, toʻgʻrilangan matnni yangi xabar qilib yuboring.';
+O.ru.editedNote = '✏️ Вижу, что вы изменили сообщение. На прежний текст я уже ответил — пожалуйста, отправьте исправленный текст новым сообщением.';
+
+// Files: formats the bot cannot open, and files with nothing in them.
+Object.assign(O.uz, {
+  cantReadFile: (name) => `Kechirasiz, ${name ? `«${name}» faylini` : 'bu turdagi faylni'} ocha olmadim. Iltimos, uni PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx) yoki rasm (skrinshot) koʻrinishida yuboring — darhol koʻrib chiqaman.`,
+  emptyFile: (name) => `Kechirasiz, ${name ? `«${name}» faylidan` : 'bu fayldan'} matn oʻqiy olmadim. Iltimos, uni PDF yoki rasm (skrinshot) koʻrinishida yuboring.`,
+});
+Object.assign(O.ru, {
+  cantReadFile: (name) => `Извините, не удалось открыть ${name ? `файл «${name}»` : 'файл этого типа'}. Пожалуйста, пришлите его в виде PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx) или фото (скриншота) — сразу посмотрю.`,
+  emptyFile: (name) => `Извините, не удалось прочитать текст из ${name ? `файла «${name}»` : 'этого файла'}. Пожалуйста, пришлите его в виде PDF или фото (скриншота).`,
+});
+
+// "Other options" and "cheaper?" in search mode (search.runSearch): what the new list is, said plainly.
+Object.assign(O.uz, {
+  noOtherFlights: 'Kechirasiz, Aviasales’da shu sanalar uchun boshqa reys topilmadi. Mavjud variantlar quyidagilar:',
+  cheaperNear: (d, min) => `${d ? d + ' uchun' : 'Shu sanalar uchun'} eng arzoni ${min} USD edi. Yaqin kunlarda arzonroq reyslar bor — sanasiga eʼtibor bering:`,
+  noCheaperOthers: (min) => `Kechirasiz, Aviasales’da bundan arzoni topilmadi: eng arzoni — ${min} USD (avval koʻrsatilgan). Quyida boshqa reyslar:`,
+  noCheaperSame: (min) => `Kechirasiz, Aviasales’da bundan arzoni topilmadi (yaqin kunlarda ham): eng arzoni — ${min} USD. Mavjud variantlar:`,
+});
+Object.assign(O.ru, {
+  noOtherFlights: 'Извините, других рейсов на эти даты на Aviasales нет. Вот что есть:',
+  cheaperNear: (d, min) => `${d ? 'На ' + d : 'На эти даты'} самый дешёвый был ${min} USD. В соседние дни есть рейсы дешевле — обратите внимание на дату:`,
+  noCheaperOthers: (min) => `Извините, дешевле на Aviasales не нашлось: самый дешёвый — ${min} USD (показан раньше). Ниже другие рейсы:`,
+  noCheaperSame: (min) => `Извините, дешевле на Aviasales не нашлось (и в соседние дни тоже): самый дешёвый — ${min} USD. Вот что есть:`,
+});
+O.uz.baggageOnAviasales = 'tarifga koʻra (Aviasales’da koʻrsatiladi)';
+O.ru.baggageOnAviasales = 'по тарифу (указан на Aviasales)';

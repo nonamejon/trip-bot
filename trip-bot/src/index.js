@@ -2,9 +2,10 @@
 //   POST /telegram         Telegram webhook (checked with WEBHOOK_SECRET)
 //   GET  /setup?key=...    one-time: points the Telegram webhook at this Worker and sets the command list
 //   GET  /cal/<user id>/<token>.ics  a user's calendar, for subscribing from a phone (link comes from the bot)
-//   cron (every minute)    mock agent replies, trip checks, secretary reminders and the morning brief
+//   cron (every minute)    mock agent replies, trip checks, secretary reminders and the morning brief, saving sent files,
+//                          the daily self-check (health.js)
 
-import { run, esc, strings, isUser, loadMembers, dshort } from './util.js';
+import { run, all, esc, strings, isUser, loadMembers, dshort, logChat, logEvent } from './util.js';
 import { COMMANDS, STRANGER, AL, O } from './i18n.js';
 import { fetchFares, buildOptions } from './aviasales.js';
 import { tg, send } from './telegram.js';
@@ -12,6 +13,10 @@ import { handleOwnerMessage, handleCallback, handleAgentMessage, runChecks, repo
 import { runJobs } from './mock.js';
 import { agentMode } from './agent.js';
 import { calendarFeed, secretaryChecks } from './secretary.js';
+import { keepUpdate, keepFiles, ensureWebhook, UPDATES } from './archive.js';
+import { dailyHealth } from './health.js';
+
+let hookChecked = false; // once per Worker instance: does Telegram send every kind of update the bot keeps?
 
 export default {
   async fetch(req, env, ctx) {
@@ -60,7 +65,7 @@ export default {
       if (!env.WEBHOOK_SECRET || url.searchParams.get('key') !== env.WEBHOOK_SECRET) return new Response('forbidden', { status: 403 });
       const hook = await tg(env, 'setWebhook', {
         url: `${url.origin}/telegram`, secret_token: env.WEBHOOK_SECRET,
-        allowed_updates: ['message', 'callback_query'], drop_pending_updates: true,
+        allowed_updates: UPDATES, drop_pending_updates: true,
       });
       // Default menu in Uzbek, Russian for Russian-language Telegram apps; after /uz or /ru each chat gets its own.
       await tg(env, 'setMyCommands', { commands: COMMANDS.uz });
@@ -89,6 +94,12 @@ export default {
       // Quick, time-critical checks first; the searches (30-90 s each) last, so they never delay a reminder.
       try { await secretaryChecks(env); } catch (e) { await reportError(env, e, 'cron secretary'); }
       try { await runChecks(env); } catch (e) { await reportError(env, e, 'cron checks'); }
+      try { const problem = await keepFiles(env); if (problem) await reportError(env, new Error(problem), 'archive'); } catch (e) { await reportError(env, e, 'cron archive'); }
+      if (!hookChecked) {
+        hookChecked = true;
+        try { const changed = await ensureWebhook(env, tg); if (changed) { console.log(changed); await logEvent(env, 'system', 'webhook', null, changed); } } catch (e) { await reportError(env, e, 'cron webhook'); }
+      }
+      try { await dailyHealth(env, reportError); } catch (e) { await reportError(env, e, 'cron health'); }
       try { await runJobs(env); } catch (e) { await reportError(env, e, 'cron jobs'); }
     })();
   },
@@ -101,8 +112,11 @@ async function handleUpdate(env, update) {
   const ownerChat = isUser(env, chat) ? chat : null; // users' chats are watched by the watchdog
   const ins = await run(env, 'INSERT OR IGNORE INTO updates (update_id, ts, chat_id) VALUES (?, ?, ?)', update.update_id, Date.now(), ownerChat);
   if (!ins.meta?.changes) throw Object.assign(new Error('duplicate'), { duplicate: true });
+  // Everything sent to the bot is kept as it arrived (archive.js); a failure here never stops the reply.
+  try { await keepUpdate(env, update); } catch (e) { await reportError(env, e, 'archive'); }
 
   if (update.callback_query) return handleCallback(env, update.callback_query);
+  if (update.edited_message) return editedMessage(env, update.edited_message);
 
   const msg = update.message;
   if (!msg || !msg.from || msg.from.is_bot) return;
@@ -119,6 +133,24 @@ async function handleUpdate(env, update) {
   if (agentMode(env) === 'group' && String(msg.chat.id) === String(env.AGENT_CHAT_ID)) return handleAgentMessage(env, msg);
 
   if (msg.text?.startsWith('/chatid')) return send(env, msg.chat.id, AL(env).chatId(esc(msg.chat.id)));
+}
+
+// He edited a message the bot has already answered. The new text is kept (archive) but not acted on a second time
+// (that could add an event twice); he is told once per message to send the correction as a new message.
+// Telegram also sends "edited" for changes the bot cannot see (a link preview, a reaction), so the note goes out
+// only when the archive holds the earlier text and it really differs.
+async function editedMessage(env, msg) {
+  if (msg.chat?.type !== 'private' || !msg.from || !isUser(env, msg.from.id)) return;
+  const text = msg.text ?? msg.caption;
+  if (text == null || /^\/passport/i.test(text.trim())) return; // e.g. a live location moving; never the passport text
+  const rows = await all(env, 'SELECT text FROM inbox WHERE chat_id = ? AND message_id = ? ORDER BY id', msg.chat.id, msg.message_id).catch(() => []);
+  if (rows.length < 2) return; // the first version is not in the archive: nothing to compare with
+  const first = rows[0].text, before = rows[rows.length - 2].text;
+  if (before === text) return; // nothing he wrote has changed
+  await logChat(env, msg.from.id, 'in', `[edited an earlier message to] ${text}`);
+  if (rows.slice(1, -1).some((r) => r.text !== first)) return; // already told about this message
+  const { L } = await strings(env, msg.from.id);
+  await send(env, msg.chat.id, L.editedNote, { reply_to_message_id: msg.message_id, allow_sending_without_reply: true });
 }
 
 // Tell the owner something went wrong with his message (instead of silence).

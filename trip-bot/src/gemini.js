@@ -20,11 +20,13 @@ const style = (lang) => STYLE[lang] || STYLE.uz;
 // thinking: 'low' for quick routing steps (Gemini 3 thinking level); omitted = model default.
 // timeoutMs: how long one call may take. Writing tasks (letters, offers) can take 10-25 s on Gemini 3.8 Flash.
 // tools: e.g. [{ google_search: {} }] to let Gemini search the web (then no schema; it returns text).
-export async function gemini(env, { prompt, media = [], schema = null, temperature = 0.2, thinking = null, timeoutMs = 25000, tools = null }) {
+// thinkingBudget: a cap on thinking tokens instead of a level (a level alone sometimes runs to 6,000 tokens and 40 s).
+export async function gemini(env, { prompt, media = [], schema = null, temperature = 0.2, thinking = null, thinkingBudget = null, timeoutMs = 25000, tools = null }) {
   const parts = [{ text: prompt }, ...media.map((m) => ({ inline_data: { mime_type: m.mime, data: m.b64 } }))];
   const generationConfig = { temperature };
   if (schema) { generationConfig.responseMimeType = 'application/json'; generationConfig.responseSchema = schema; }
-  if (thinking) generationConfig.thinkingConfig = { thinkingLevel: thinking };
+  if (thinkingBudget != null) generationConfig.thinkingConfig = { thinkingBudget };
+  else if (thinking) generationConfig.thinkingConfig = { thinkingLevel: thinking };
   const body = JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig, ...(tools ? { tools } : {}) });
   const r = await callGemini(env, body, timeoutMs);
   const j = await r.json();
@@ -182,12 +184,15 @@ const nowLine = (env) => {
 const ROUTE_SCHEMA = {
   type: 'OBJECT',
   properties: {
-    intent: { type: 'STRING', enum: ['trip', 'trip_note', 'trip_docs', 'trip_status', 'trip_cancel', 'trip_finish', 'event', 'events_many', 'reminder', 'translate', 'letter', 'agenda', 'reminders_list', 'chat', 'off_topic'] },
+    intent: { type: 'STRING', enum: ['trip', 'trip_note', 'trip_docs', 'trip_status', 'trip_cancel', 'trip_finish', 'event', 'event_change', 'events_many', 'reminder', 'translate', 'letter', 'agenda', 'reminders_list', 'chat', 'off_topic'] },
     transcript: S(),
     question: S(),
     reply: S(),
-    ev_title: S(), ev_date: S(), ev_time: S(), ev_end_time: S(), ev_location: S(), ev_notes: S(),
+    ev_title: S(), ev_date: S(), ev_end_date: S(), ev_time: S(), ev_end_time: S(), ev_location: S(), ev_notes: S(),
     ev_remind_min: { type: 'INTEGER', nullable: true },
+    ec_action: { type: 'STRING', enum: ['delete', 'move'], nullable: true },
+    ec_ids: { type: 'ARRAY', items: { type: 'INTEGER' }, nullable: true },
+    ec_date: S(),
     rm_text: S(), rm_date: S(), rm_time: S(),
     rm_repeat: { type: 'STRING', enum: ['none', 'daily', 'weekdays', 'weekly', 'monthly'], nullable: true },
     tr_text: S(), tr_target: S(),
@@ -197,16 +202,18 @@ const ROUTE_SCHEMA = {
   required: ['intent'],
 };
 
-// ctx: { lang, trip: { code, status, destination } | null, pending: earlier unfinished message or null, history: recent chat }
+// ctx: { lang, trip: { code, status, destination } | null, pending: earlier unfinished message or null, history: recent chat,
+//        events: his coming calendar events, one per line "#id date time title" (so he can cancel or move one by name) }
 export function routeMessage(env, text, media, ctx) {
   const L = LANG_NAME[ctx.lang] || LANG_NAME.uz;
   const hist = ctx.history ? `Recent conversation with the bot, oldest first:\n"""${ctx.history}"""\n` : '';
   const trip = ctx.trip ? `His current trip: ${ctx.trip.code} to ${ctx.trip.destination || '(destination not given yet)'}, status "${ctx.trip.status}" (collecting = the bot is still asking him for trip details; draft = waiting for his approval; sent/offers/chosen/booked = the travel agent is working on it).` : 'He has no trip in progress.';
+  const cal = ctx.events ? `His calendar, coming events ("#id date time title"):\n"""${ctx.events}"""\n` : 'His calendar has no coming events.\n';
   const prompt = `You route messages for a Telegram assistant of a senior executive${ctx.name ? ` named ${ctx.name}` : ''}, based in Tashkent. It is his travel assistant and personal secretary.
 ${nowLine(env)}
 He writes or speaks in Uzbek, Russian or English, sometimes mixed.${media.length ? ' His message includes the attached file (voice note, photo or document); listen to it or read it.' : ''}
 ${trip}
-${hist}
+${cal}${hist}
 ${ctx.pending ? `His previous message was not complete and you asked him a question about it: """${ctx.pending}""". If this message answers it, combine both.` : ''}
 
 His message: """${text || '(none, see attachment)'}"""
@@ -218,25 +225,27 @@ Decide the intent:
 - trip_status: he asks where his trip/booking stands.
 - trip_cancel: he wants to cancel a trip that has not happened yet ("bekor qil", "отмени поездку").
 - trip_finish: the trip has already happened or is under way and he wants no more reminders about it ("allaqachon uchib keldim", "bordim, endi eslatma", "я уже прилетел", "stop reminding me"). Never trip_cancel for this.
-- event: put a meeting/appointment/event into his calendar ("ertaga 15:00 da uchrashuv", "встреча в пятницу в 10").
+- event: put a new meeting/appointment/event into his calendar ("ertaga 15:00 da uchrashuv", "встреча в пятницу в 10").
+- event_change: cancel/delete or move/reschedule a meeting or event that is already in his calendar ("ertangi uchrashuvni bekor qil", "14-oktabrdagi kengashni kalendardan oʻchir", "uchrashuvni soat 16 ga koʻchir", "перенеси встречу на пятницу", "удали совещание"). Only when this message itself says so: a word for cancel, delete, remove, move, postpone, reschedule or change, or a correction ("16 da emas, 17:30 da", "не в 10, а в 11"). A meeting he simply states with its day and time ("встреча с инвесторами в пятницу в 10", "juma kuni soat 14 da bank bilan qoʻngʻiroq") is a new event, even if one with the same name is already in his calendar and even if he has just been moving it in the earlier messages. A trip or flight: trip_cancel. A reminder: reminders_list.
 - events_many: several dates or events for his calendar at once: a photo, screenshot or file of a calendar with marked, circled or highlighted days, a schedule, timetable or plan, or a message listing several dates or meetings. Only one event: event. A calendar picture with no marked days and no request: chat.
 - reminder: remind him to do something at a time ("eslat", "напомни", "remind me"), once or repeating.
 - translate: translate text, a voice note, a photo or a document.
 - letter: write/draft a letter, email, official request, message or note for him.
 - agenda: he asks what is planned (today, tomorrow, this week, a date, this month, the whole year or "full calendar": then ag_to one year from today).
-- reminders_list: he asks to see his reminders.
+- reminders_list: he asks to see his reminders, or to delete, stop or change one (the list has a delete button for each).
 - chat: greetings, thanks, questions about what the bot can do, and questions that help with his trips or his work as an executive: visas and entry rules, weather or time zone at a destination, currency, what to pack, airports, local customs, business etiquette, how to word something. Put a short answer in reply.
 - off_topic: anything unrelated to travel or his work: recipes, jokes, stories, homework, trivia, coding, health or legal advice, general chit-chat questions. Leave reply null (the bot answers with a fixed text).
 
 Fill only the fields for the chosen intent:
 transcript: if there is a voice note or round video, its transcript in the original language; else null.
 event: ev_title (short, in his language), ev_date "YYYY-MM-DD", ev_time "HH:MM" or null for all-day, ev_end_time, ev_location, ev_notes, ev_remind_min (minutes before to remind him, only if he says so).
+event_change: ec_action "delete" or "move"; ec_ids = the ids (the number after #) of the events in his calendar list above that he means: one when it is clear, several when more than one fits, empty when none fits (never guess); ec_date = the current date of the event he means "YYYY-MM-DD", if he says it; for a move, ev_date and ev_time = the NEW date and the NEW time (null for the part that stays the same); ev_end_date = the NEW last day of a several-day entry, ev_end_time = the NEW end time and ev_location = the NEW place, only if he says them (a change of place only is also "move").
 reminder: rm_text (what to remind, short, in his language, as an instruction to him), rm_date "YYYY-MM-DD", rm_time "HH:MM", rm_repeat (none, daily, weekdays, weekly, monthly). "in 2 hours"/"через 20 минут" means from now. A date without a time means 09:00.
 translate: tr_text = the text to translate (null if it is the attachment), tr_target = ISO code of the language he wants (uz, ru, en, tr, ...) or null if he did not say.
 letter: lt_request = everything he said about the letter (recipient, purpose, details, tone, language).
 agenda: ag_from and ag_to "YYYY-MM-DD" (today if he does not say).
 Resolve relative dates and times from now, in Tashkent time.
-question: if an event or reminder has no date or time you can work out, one short question in ${L} asking only for that; else null.
+question: if an event or reminder has no date or time you can work out, or a move says neither a new date or time nor a new place, one short question in ${L} asking only for that; else null.
 reply: for chat only, a short answer in ${L}: at most 3 sentences, no lists. Tone: he is a very senior executive; always warm, respectful and courteous, ${ctx.lang === 'ru' ? 'addressing him with "вы"' : 'addressing him with "siz"'}; never curt, sarcastic, preachy or lecturing; for facts that change (visa rules, prices) say to check the official source. Else null.`;
   return gemini(env, { prompt, media, schema: ROUTE_SCHEMA, thinking: 'low', timeoutMs: 25000 });
 }
@@ -265,7 +274,7 @@ List every day that is marked for him: circled, highlighted, coloured, ticked, c
 - Never invent days. If you cannot see any marked days, return no items.
 - Include every marked day, holidays too. Unmarked printed holidays and weekends are not marked days.
 note: one short sentence in ${L} only when something is unclear (the year, what a colour means, a day you could not read); else null.`;
-  return gemini(env, { prompt, media, schema: CAL_SCHEMA, timeoutMs: 40000 });
+  return gemini(env, { prompt, media, schema: CAL_SCHEMA, thinkingBudget: 1024, timeoutMs: 30000 });
 }
 
 // ---------- 5. Translation ----------

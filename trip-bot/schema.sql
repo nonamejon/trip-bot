@@ -155,3 +155,30 @@ CREATE TABLE IF NOT EXISTS updates (
   done_at    INTEGER,                             -- set when handling finished (with or without an error)
   apologized INTEGER NOT NULL DEFAULT 0           -- the watchdog told him it was lost
 );
+
+-- Everything people send the bot, as it arrived (src/archive.js; the Worker also creates these itself if missing).
+CREATE TABLE IF NOT EXISTS inbox (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts         INTEGER NOT NULL,
+  from_id    INTEGER,
+  chat_id    INTEGER,
+  message_id INTEGER,
+  kind       TEXT NOT NULL,                       -- text | photo | voice | audio | video | video_note | animation | document | sticker | contact | location | venue | poll | dice | other | button
+  text       TEXT,                                -- message text or caption (never the /passport text)
+  file_id    TEXT,                                -- Telegram's id of the file, if any
+  file_name  TEXT,
+  mime       TEXT,
+  size       INTEGER,
+  saved      INTEGER NOT NULL DEFAULT 0,          -- the file's bytes: 0 not yet | 1 in inbox_files | 2 over 20 MB (Telegram only) | 3 failed | 4 archive full | 5 sender has no access
+  tries      INTEGER NOT NULL DEFAULT 0,
+  raw        TEXT NOT NULL                        -- the whole Telegram message (JSON)
+);
+CREATE INDEX IF NOT EXISTS inbox_from ON inbox (from_id, id);
+CREATE INDEX IF NOT EXISTS inbox_pending ON inbox (id) WHERE saved = 0 AND file_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS inbox_message ON inbox (chat_id, message_id);
+CREATE TABLE IF NOT EXISTS inbox_files (
+  inbox_id INTEGER NOT NULL,
+  seq      INTEGER NOT NULL,                      -- 1 MB pieces, in order
+  data     BLOB NOT NULL,
+  PRIMARY KEY (inbox_id, seq)
+);

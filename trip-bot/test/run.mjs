@@ -7,6 +7,8 @@ import { nextDue } from '../src/secretary.js';
 import { aviasalesUrl, fetchFares } from '../src/aviasales.js';
 import { checkTelegram } from './telegram-rules.mjs';
 import { O } from '../src/i18n.js';
+import { officeText } from '../src/office.js';
+import { deflateRawSync } from 'node:zlib';
 
 // ---------- fake clock ----------
 let NOW = Date.UTC(2026, 10, 2, 4, 0); // 09:00 Tashkent
@@ -17,16 +19,17 @@ const advance = (min) => { NOW += min * 60e3; };
 // ---------- D1 shim ----------
 const sqlite = new Database(':memory:');
 sqlite.exec(fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+const unblob = (row) => { if (row) for (const k in row) if (Buffer.isBuffer(row[k])) row[k] = [...row[k]]; return row; };
 class Stmt {
   constructor(sql) { this.sql = sql; this.args = []; }
-  bind(...a) { this.args = a; return this; }
-  async first() { return sqlite.prepare(this.sql).get(...this.args) ?? null; }
-  async all() { return { results: sqlite.prepare(this.sql).all(...this.args) }; }
+  bind(...a) { this.args = a.map((x) => (x instanceof Uint8Array ? Buffer.from(x) : x instanceof ArrayBuffer ? Buffer.from(new Uint8Array(x)) : x)); return this; }
+  async first() { return unblob(sqlite.prepare(this.sql).get(...this.args)) ?? null; }
+  async all() { return { results: sqlite.prepare(this.sql).all(...this.args).map(unblob) }; }
   async run() { const r = sqlite.prepare(this.sql).run(...this.args); return { meta: { changes: r.changes, last_row_id: Number(r.lastInsertRowid) } }; }
 }
 const env = {
   DB: { prepare: (s) => new Stmt(s) },
-  OWNER_ID: '111', ADMIN_ID: '222', AGENT_MODE: 'mock', MOCK_MIRROR: 'true', MOCK_DELAY_MIN: '2',
+  OWNER_ID: '111', ADMIN_ID: '222', AGENT_MODE: 'mock', SELF_CHECK: 'off', MOCK_MIRROR: 'true', MOCK_DELAY_MIN: '2',
   GEMINI_MODEL: 'gemini-3.8-flash', AGENT_SLA_MIN: '240', NUDGE_MIN: '120', TZ_OFFSET_MIN: '300',
   TELEGRAM_TOKEN: 'TOKEN', GEMINI_API_KEY: 'KEY', WEBHOOK_SECRET: 'sec', PUBLIC_URL: 'https://bot.example', BRIEF_HOUR: '8',
   PASSPORT_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
@@ -34,7 +37,10 @@ const env = {
 
 // ---------- fake Telegram + Gemini ----------
 const faresQueries = [];
-let dupOffers = false, ticketTz = false;
+const fixture = (name) => new Uint8Array(fs.readFileSync(new URL('./fixtures/' + name, import.meta.url)));
+const fakeFiles = { DOCX1: fixture('plan.docx'), XLSX1: fixture('plan.xlsx'), PPTX1: fixture('plan.pptx'), BIG1: new Uint8Array(2500000).fill(7) };
+let tgGone = false, lastGeminiText = '', faresDown = false, anyDateFares = false, cheapNear = false;
+let dupOffers = false, ticketTz = false, parijReads = 0, parijBlind = false;
 let lastGeminiMime = null, lastParsePrompt = '', lastSearchPrompt = '', failSearch = 0, lastFaresQuery = null;
 let ticketDepart = '2026-11-12T09:15', ticketBack = '2026-11-15T21:05';
 let msgId = 100, offersRound = 0, failNextGemini = false;
@@ -52,6 +58,7 @@ globalThis.fetch = async (url, init = {}) => {
     const prompt = body.contents[0].parts[0].text;
     const hasMedia = body.contents[0].parts.length > 1;
     if (hasMedia) lastGeminiMime = body.contents[0].parts[1].inline_data.mime_type;
+    if (hasMedia && lastGeminiMime === 'text/plain') lastGeminiText = Buffer.from(body.contents[0].parts[1].inline_data.data, 'base64').toString('utf8');
     let out;
     if (prompt.startsWith('Read the attached document')) {
       geminiCalls.push('parseTicket');
@@ -96,7 +103,8 @@ globalThis.fetch = async (url, init = {}) => {
       geminiCalls.push('parseRequest' + (hasMedia ? '+audio' : ''));
       lastParsePrompt = prompt;
       const nm = (prompt.match(/His new message: "{3}([\s\S]*?)"{3}/) || [])[1] || '';
-      out = /Idinga/.test(nm) ? { destination: 'Idin', destination_unknown: true, date_from: localISO(3) }
+      out = /Parijga/.test(nm) ? (parijReads++ || parijBlind ? { destination: 'Parij', destination_iata: 'PAR', ...(parijBlind ? {} : { date_from: localISO(9), one_way: true, travelers: 2 }) } : { destination: 'Parij', destination_iata: 'PAR', travelers: 2 })
+        : /Idinga/.test(nm) ? { destination: 'Idin', destination_unknown: true, date_from: localISO(3) }
         : /Guanjovga/.test(nm) ? { destination: 'Guanchjou', destination_iata: 'CAN', date_from: localISO(3) }
         : /Xitoy/.test(nm)
         ? { destination: 'Xitoy', destination_kind: 'country', city_options: [{ name: 'Pekin', iata: 'BJS' }, { name: 'Shanxay', iata: 'SHA' }, { name: 'Guanchjou', iata: 'CAN' }], date_from: localISO(1), travelers: 1 }
@@ -127,6 +135,8 @@ globalThis.fetch = async (url, init = {}) => {
       }
       out = { offers: o, recommended: 0, reason: 'Morning direct flight, hotel next to the meeting, and fully refundable.', origin_en: 'Tashkent', destination_en: 'Istanbul', area_en: 'Levent, Istanbul' };
       if (dupOffers) { o[1] = { ...o[0], label: 'Option 2' }; o[2] = { ...o[0], label: 'Option 3' }; out = { ...out, offers: o, recommended: 2, note: 'Bu kuni faqat bitta reys bor.' }; }
+    } else if (prompt.startsWith('Reply with the single word')) {
+      out = 'ok';
     } else if (prompt.startsWith('Transcribe')) {
       geminiCalls.push('transcribe'); out = { transcript: 'what is the status' };
     } else throw new Error('Unexpected Gemini prompt: ' + prompt.slice(0, 80));
@@ -136,13 +146,20 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.startsWith('https://api.travelpayouts.com/aviasales/v3/prices_for_dates')) {
     lastFaresQuery = new URL(url).searchParams; faresQueries.push(lastFaresQuery);
     const dep = lastFaresQuery.get('departure_at'); // like the real API: an exact date only matches that day
+    if (faresDown) return new Response('{"success":false,"error":"Unauthorized"}', { status: 401 });
+    if (anyDateFares) return new Response(JSON.stringify({ success: true, data: [{ origin: 'TAS', destination: lastFaresQuery.get('destination'), price: 300, airline: 'HY', flight_number: '271', departure_at: `${dep.length === 7 ? dep + '-15' : dep}T07:40:00+05:00`, return_at: null, transfers: 0, return_transfers: 0, duration_to: 320, link: '/search/TAS1IST1?t=HY1' }] }));
     return new Response(JSON.stringify({ success: true, data: [
       { origin: 'TAS', destination: 'IST', price: 412, airline: 'HY', flight_number: '271', departure_at: '2026-11-12T07:40:00+05:00', return_at: '2026-11-15T12:30:00+03:00', transfers: 0, return_transfers: 0, duration_to: 320, link: '/search/TAS1211IST15111?t=HY1' },
       { origin: 'TAS', destination: 'IST', price: 380, airline: 'C6', flight_number: '301', departure_at: '2026-11-25T05:05:00+05:00', return_at: '2026-11-28T10:00:00+03:00', transfers: 0, return_transfers: 0, duration_to: 335, link: '/search/TAS2511IST28111?t=C61' },
       { origin: 'TAS', destination: 'IST', price: 450, airline: 'TK', flight_number: '371', departure_at: '2026-11-14T09:15:00+05:00', return_at: '2026-11-17T21:05:00+03:00', transfers: 1, return_transfers: 0, duration_to: 400, link: '/search/TAS1411IST17111?t=TK1' },
+      ...(cheapNear ? [{ origin: 'TAS', destination: 'IST', price: 300, airline: 'PC', flight_number: '101', departure_at: '2026-11-13T22:10:00+05:00', return_at: '2026-11-16T09:00:00+03:00', transfers: 0, return_transfers: 0, duration_to: 330, link: '/search/TAS1311IST16111?t=PC1' }] : []),
     ].filter((d) => dep.length === 7 || d.departure_at.startsWith(dep)).map((d) => (lastFaresQuery.get('one_way') === 'true' ? { ...d, return_at: null } : d)) }));
   }
-  if (url.startsWith('https://api.telegram.org/file/')) return new Response(new Uint8Array([79, 103, 103, 83, 0, 1, 2, 3]));
+  if (url.startsWith('https://api.telegram.org/file/')) {
+    const id = decodeURIComponent(url.split('/f/')[1] || '');
+    if (id === 'BROKEN') return new Response('gone', { status: 404 });
+    return new Response(fakeFiles[id] || new Uint8Array([79, 103, 103, 83, 0, 1, 2, 3]));
+  }
   if (url.startsWith('https://api.telegram.org/bot')) {
     const method = url.split('/').pop();
     let p;
@@ -157,9 +174,12 @@ globalThis.fetch = async (url, init = {}) => {
       if (cleared.has(key)) return new Response(JSON.stringify({ ok: false, description: 'Bad Request: message is not modified' }));
       if (!p.reply_markup?.inline_keyboard?.length) cleared.add(key);
     }
+    if (method === 'getWebhookInfo') result = { url: 'https://bot.example/telegram', allowed_updates: hookUpdates };
+    if (method === 'setWebhook') hookUpdates = p.allowed_updates;
     if (method === 'sendMessage') result = { message_id: ++msgId, chat: { id: p.chat_id }, text: p.text };
     if (method === 'sendDocument') result = { message_id: ++msgId, document: { file_id: 'FILE_' + msgId } };
-    if (method === 'getFile') result = { file_path: 'voice/file_1.oga' };
+    if (method === 'getFile') result = { file_path: 'f/' + encodeURIComponent(p.file_id) };
+    if (tgGone && ['copyMessage', 'sendPhoto', 'sendDocument'].includes(method) && !(init.body instanceof FormData)) return new Response(JSON.stringify({ ok: false, description: 'Bad Request: message to copy not found' }));
     if (method === 'getMe') result = { username: 'test_trip_bot' };
     return new Response(JSON.stringify({ ok: true, result }));
   }
@@ -173,11 +193,35 @@ const tgErrors = [];
 const localISO = (days = 0) => new Date(NOW + 5 * 3600e3 + days * 86400e3).toISOString().slice(0, 10);
 const localHM = (min = 0) => new Date(NOW + 5 * 3600e3 + min * 60e3).toISOString().slice(11, 16);
 const localMs = (days, hm) => Date.parse(`${localISO(days)}T${hm}:00Z`) - 5 * 3600e3;
+let hookUpdates = ['message', 'callback_query']; // what the webhook was first set to receive
+let OTHER_EVENT = 0;
 function fakeRoute(prompt, hasMedia) {
   const msg = (prompt.match(/His message: "{3}([\s\S]*?)"{3}/) || [])[1] || '';
   const m = msg.toLowerCase();
   const pending = (prompt.match(/you asked him a question about it: "{3}([\s\S]*?)"{3}/) || [])[1];
   if (/yillik kalendar/.test(m)) return { intent: 'events_many' };
+  // Cancel or move an event: the ids come from the calendar list in the prompt, as the real router reads them.
+  const calIds = (word) => [...((prompt.match(/coming events[^\n]*\n"{3}([\s\S]*?)"{3}/) || [])[1] || '').matchAll(/^#(\d+) (.*)$/gm)].filter((x) => x[2].toLowerCase().includes(word)).map((x) => +x[1]);
+  if (/majlisni oʻchir/.test(m)) return { intent: 'event_change', ec_action: 'delete', ec_ids: [] };
+  if (/birovnikini oʻchir/.test(m)) return { intent: 'event_change', ec_action: 'delete', ec_ids: [OTHER_EVENT] };
+  if (/kengashni oʻchir/.test(m)) return { intent: 'event_change', ec_action: 'delete', ec_ids: calIds('kengash') };
+  if (/kengashni kechaga/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('kengash'), ev_date: localISO(-1) };
+  if (/kengashni indinga/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('kengash'), ev_date: localISO(2) };
+  if (/kengashni soat 17/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('kengash'), ev_time: '17:00' };
+  if (/kengashni koʻchir/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('kengash'), question: 'Qaysi vaqtga koʻchiray?' };
+  if (pending && /kengashni koʻchir/.test(pending)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('kengash'), ev_date: localISO(12), ev_time: '09:30' };
+  if (/safarni 3 kunlik/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('germaniya'), ev_date: localISO(40), ev_end_date: localISO(42) };
+  if (/safarni 1 kun/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('germaniya'), ev_date: localISO(31) };
+  if (/kengash ofisda/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('kengash'), ev_location: 'Bosh ofis' };
+  if (/kengash zalda, 19/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('kengash'), ev_time: '19:00', ev_location: 'Majlislar zali' };
+  if (/kengash 22 gacha/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('kengash'), ev_end_time: '22:00' };
+  if (/germaniya 45-kungacha/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('germaniya'), ev_end_date: localISO(45) };
+  if (/kengashni 24:00/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('kengash'), ev_time: '24:00', ev_date: '2027-02-30', ev_location: ' ' };
+  if (/davom ofisda/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('davom'), ev_location: 'Ofis' };
+  if (/davom 3 kungacha/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('davom'), ev_end_date: localISO(3) };
+  if (/davom kechagacha/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds('davom'), ev_end_date: localISO(-1) };
+  if (/hammasini oʻchir/.test(m)) return { intent: 'event_change', ec_action: 'delete', ec_ids: calIds('') };
+  if (/hammasini 18 ga/.test(m)) return { intent: 'event_change', ec_action: 'move', ec_ids: calIds(''), ev_time: '18:00' };
   if (hasMedia && /^(audio|video)/.test(lastGeminiMime)) return { intent: 'trip', transcript: 'Istanbulga 12-noyabr ertalab uchishim kerak, 3 kunga.' };
   if (pending && /juma/.test(pending)) return { intent: 'event', ev_title: 'Uchrashuv', ev_date: localISO(4), ev_time: '10:00' };
   if (/uchib keldim/.test(m)) return { intent: 'trip_finish' };
@@ -223,7 +267,7 @@ let shown = 0;
 function show(label) {
   console.log(`\n===== ${label}  [${new Date(NOW + 5 * 3600e3).toISOString().slice(5, 16).replace('T', ' ')} Tashkent]`);
   for (const s of sent.slice(shown)) {
-    if (['answerCallbackQuery', 'editMessageReplyMarkup', 'sendChatAction', 'getFile'].includes(s.method)) continue;
+    if (['answerCallbackQuery', 'editMessageReplyMarkup', 'sendChatAction', 'getFile', 'getWebhookInfo', 'setWebhook'].includes(s.method)) continue;
     const rm = s.p.reply_markup ? (typeof s.p.reply_markup === 'string' ? JSON.parse(s.p.reply_markup) : s.p.reply_markup) : null;
     const btns = rm ? [...(rm.inline_keyboard || []).flat().map((b) => `[${b.text} → ${b.callback_data || b.url}]`), ...(rm.keyboard || []).flat().map((b) => `⌨[${b.text}]`)].join(' ') : '';
     const body = s.p.text ?? s.p.caption ?? (s.p.document ? 'doc ' + s.p.document : '');
@@ -444,7 +488,6 @@ await say('✈️ Mening safarlarim');
 assert(mode() === null, 'section button leaves translate mode');
 
 // A photo of his year calendar with marked days: read, shown, added after he confirms (once).
-await say('/files'); // nothing logged except the translated photo
 const evBefore = sqlite.prepare('SELECT COUNT(*) c FROM cal_events').get().c;
 await update({ message: { message_id: ++msgId, from: owner, chat: { id: 111, type: 'private' }, caption: 'yillik kalendarim', photo: [{ file_id: 'CALPHOTO', file_size: 90000, width: 1200, height: 900 }] } });
 show('calendar photo');
@@ -461,11 +504,225 @@ await tap(ciBtn);
 assert(sqlite.prepare('SELECT COUNT(*) c FROM cal_events').get().c === evBefore + 3, 'second tap adds nothing');
 await tap('ag:y'); show('year with the trip');
 assert((lastText().match(/Germaniya safari/g) || []).length === 1, 'the trip shows once in the year view');
+
+// Cancelling or moving an event by message: the router names the event from his calendar list.
+{
+  const ev = (title) => sqlite.prepare('SELECT * FROM cal_events WHERE owner_id = 111 AND title = ?').get(title);
+  const count = () => sqlite.prepare('SELECT COUNT(*) c FROM cal_events').get().c;
+  const k0 = ev('Kengash');
+  assert(k0.start_at === localMs(10, '10:00') && k0.end_at === localMs(10, '12:00'), 'the imported meeting is there to change');
+  await say('majlisni oʻchirib tashla'); show('delete: no such event');
+  assert(lastText() === O.uz.eventNotFound && lastKb().includes('ag:w'), 'an event that is not there is said plainly, with the calendar buttons');
+  // Another person's event can never be touched, whatever id comes back.
+  OTHER_EVENT = sqlite.prepare(`INSERT INTO cal_events (owner_id, title, start_at, all_day, created_at) VALUES (222, 'Birovniki', ?, 0, ?)`).run(localMs(5, '10:00'), NOW).lastInsertRowid;
+  await say('birovnikini oʻchir');
+  assert(lastText() === O.uz.eventNotFound && sqlite.prepare('SELECT 1 FROM cal_events WHERE id = ?').get(OTHER_EVENT), "someone else's event is not found and not touched");
+  await say('/chat'); // (any command: the next lines start clean)
+
+  await say('kengashni soat 17 ga koʻchir'); show('move to another time');
+  let k = ev('Kengash');
+  assert(k.start_at === localMs(10, '17:00') && k.end_at === localMs(10, '19:00') && k.remind_at === k.start_at - 30 * 60e3 && k.reminded === 0, 'a new time keeps the day, the length and the heads-up');
+  assert(lastText().includes('Koʻchirildi') && lastText().includes('17:00') && lastText().includes('Avval:') && lastText().includes('10:00') && lastKb().includes(`xd:${k.id}`), 'the message shows the new and the old time');
+  await say('kengashni indinga koʻchir'); show('move to another day');
+  k = ev('Kengash');
+  assert(k.start_at === localMs(2, '17:00') && k.end_at === localMs(2, '19:00'), 'a new day keeps the time');
+  await say('kengashni kechaga koʻchir'); show('move into the past');
+  assert(lastText() === O.uz.movePast && mode() === 'clarify' && ev('Kengash').start_at === k.start_at, 'a past time is questioned and nothing changes');
+  await say('/menu');
+  await say('kengashni koʻchir'); show('move without a time');
+  assert(lastText().includes('Qaysi vaqtga') && mode() === 'clarify' && ev('Kengash').start_at === k.start_at, 'asks where to move it');
+  await say('12 kundan keyin 9:30 ga');
+  k = ev('Kengash');
+  assert(k.start_at === localMs(12, '09:30') && mode() === null, 'the answer moves it');
+  const g0 = ev('Germaniya safari');
+  await say('safarni 1 kun keyinga sur'); show('move a range');
+  const g = ev('Germaniya safari');
+  assert(g.all_day === 1 && g.start_at !== g0.start_at && g.end_at - g.start_at === g0.end_at - g0.start_at && g.remind_at == null, 'a range moves whole');
+
+  await say('safarni 3 kunlik qil');
+  const g3 = ev('Germaniya safari');
+  assert(g3.start_at === localMs(40, '00:00') && g3.end_at === localMs(42, '00:00'), 'new first and last days are both used');
+
+  // Several events fit: he picks one with a button.
+  const before = count();
+  await say('hammasini 18 ga koʻchir'); show('move: which one');
+  const xm = lastKb().match(new RegExp(`xm:${k.id}:\\d+`))?.[0];
+  assert(lastText() === O.uz.eventWhichMove && xm && lastKb().includes('"xn"') && !lastKb().includes(`xm:${OTHER_EVENT}:`), 'several matches: one button each, only his own');
+  const listMsg = msgId; // the message with the buttons: a second tap comes from the same message
+  await tap(xm); show('move: picked');
+  assert(ev('Kengash').start_at === localMs(12, '18:00'), 'the picked event is moved');
+  await update({ callback_query: { id: 'cq' + updateId, from: owner, data: xm, message: { message_id: listMsg, chat: { id: 111 } } } });
+  assert(lastText().includes('Koʻchirildi') && sent.filter((x) => (x.p.text || '').includes('18:00') && (x.p.text || '').includes('Koʻchirildi')).length === 1, 'a second tap does nothing');
+  await say('kengash ofisda boʻladi'); show('change the place only');
+  k = ev('Kengash');
+  assert(k.location === 'Bosh ofis' && k.start_at === localMs(12, '18:00') && lastText().includes('Oʻzgartirildi') && lastText().includes('Bosh ofis'), 'a new place alone changes only the place');
+  await say('kengash zalda, 19 da'); show('new time and place');
+  k = ev('Kengash');
+  assert(k.location === 'Majlislar zali' && k.start_at === localMs(12, '19:00') && lastText().includes('Majlislar zali'), 'a new time and place change both');
+  // A new end alone, a value that is not a real time, and an entry already under way.
+  const r0 = ev('Kengash');
+  await say('kengash 22 gacha davom etadi'); show('new end time only');
+  k = ev('Kengash');
+  assert(k.end_at === localMs(12, '22:00') && k.start_at === r0.start_at && k.remind_at === r0.remind_at && k.reminded === r0.reminded && lastText().includes('Oʻzgartirildi') && lastText().includes('22:00'), 'a new end time alone changes only the end');
+  const gBefore = ev('Germaniya safari');
+  await say('germaniya 45-kungacha');
+  assert(ev('Germaniya safari').end_at === localMs(45, '00:00') && ev('Germaniya safari').start_at === gBefore.start_at, 'a new last day alone extends the range');
+  await say('kengashni 24:00 ga'); show('a time that does not exist');
+  assert(lastText() === O.uz.moveWhen && mode() === 'clarify' && ev('Kengash').start_at === k.start_at, 'values that are not a real date, time or place: asks, changes nothing, never silent');
+  await say('/menu');
+  sqlite.prepare(`INSERT INTO cal_events (owner_id, title, start_at, end_at, all_day, created_at) VALUES (111, 'Davom etayotgan safar', ?, ?, 1, ?)`).run(localMs(-1, '00:00'), localMs(1, '00:00'), NOW);
+  await say('davom ofisda'); show('place of an entry under way');
+  assert(ev('Davom etayotgan safar').location === 'Ofis' && lastText().includes('Oʻzgartirildi'), 'an entry already under way can get a new place');
+  await say('davom 3 kungacha');
+  assert(ev('Davom etayotgan safar').end_at === localMs(3, '00:00') && ev('Davom etayotgan safar').start_at === localMs(-1, '00:00'), 'and a new last day');
+  await say('davom kechagacha');
+  assert(lastText() === O.uz.movePast && ev('Davom etayotgan safar').end_at === localMs(3, '00:00'), 'an end in the past is questioned');
+  await say('/menu');
+  sqlite.prepare(`DELETE FROM cal_events WHERE title = 'Davom etayotgan safar'`).run();
+
+  await say('hammasini oʻchir'); show('delete: which one');
+  assert(lastText() === O.uz.eventWhichDelete && lastKb().includes(`xd:${k.id}`) && count() === before, 'deleting several asks which one and deletes nothing yet');
+  await tap('xn');
+  assert(count() === before, '"leave it" deletes nothing');
+
+  await say('kengashni oʻchirib tashla'); show('delete: confirm');
+  assert(lastText().includes(O.uz.eventDeleteAsk) && lastText().includes('Kengash') && lastKb().includes(`xd:${k.id}`) && lastKb().includes('"xn"') && count() === before, 'one match: asks before deleting');
+  await tap(`xd:${k.id}`); show('delete: done');
+  assert(!ev('Kengash') && count() === before - 1 && lastText().includes('<s>Kengash</s>'), 'deleted after the tap');
+  await tap(`xd:${k.id}`);
+  assert(count() === before - 1, 'a second tap deletes nothing else');
+  sqlite.prepare('DELETE FROM cal_events WHERE id = ?').run(OTHER_EVENT);
+}
+
+// Files that could stall or flood the reader: a very long run of spaces, and a zip that unpacks far beyond what its header says.
+{
+  const enc = new TextEncoder();
+  let t0 = performance.now(); // (the real clock: Date is the test's own)
+  const spaced = await officeText(enc.encode('Reja' + ' '.repeat(400000) + '\n14-oktabr: kengash' + ' '.repeat(400000) + '\n'), 'text');
+  assert(spaced.startsWith('Reja\n14-oktabr: kengash') && performance.now() - t0 < 1500, `a text file with long runs of spaces is read quickly (${Math.round(performance.now() - t0)} ms)`);
+  const zipOf = (name, data, claimedSize) => { // one deflated entry; the header claims claimedSize bytes
+    const n = enc.encode(name), d = new Uint8Array(deflateRawSync(data));
+    const local = new Uint8Array(30 + n.length), lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(8, 8, true); lv.setUint32(18, d.length, true); lv.setUint32(22, claimedSize, true); lv.setUint16(26, n.length, true); local.set(n, 30);
+    const cen = new Uint8Array(46 + n.length), cv = new DataView(cen.buffer);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(10, 8, true); cv.setUint32(20, d.length, true); cv.setUint32(24, claimedSize, true); cv.setUint16(28, n.length, true); cv.setUint32(42, 0, true); cen.set(n, 46);
+    const end = new Uint8Array(22), ev2 = new DataView(end.buffer);
+    ev2.setUint32(0, 0x06054b50, true); ev2.setUint16(8, 1, true); ev2.setUint16(10, 1, true); ev2.setUint32(12, cen.length, true); ev2.setUint32(16, local.length + d.length, true);
+    const out = new Uint8Array(local.length + d.length + cen.length + end.length);
+    out.set(local, 0); out.set(d, local.length); out.set(cen, local.length + d.length); out.set(end, local.length + d.length + cen.length);
+    return out;
+  };
+  const ok = await officeText(zipOf('word/document.xml', enc.encode('<w:document><w:body><w:p><w:r><w:t>Salom</w:t></w:r></w:p></w:body></w:document>'), 80), 'docx');
+  assert(ok === 'Salom', 'a small Word file made by hand is read');
+  t0 = performance.now();
+  const bomb = await officeText(zipOf('word/document.xml', new Uint8Array(40 * 1024 * 1024), 100), 'docx');
+  assert(bomb === '', `a zip that unpacks to 40 MB behind a 100-byte header is stopped, not read (${Math.round(performance.now() - t0)} ms)`);
+}
+
+// Everything sent to the bot is kept: the message as it arrived, and the file's bytes (saved by the cron).
+const inboxRow = (where) => sqlite.prepare(`SELECT * FROM inbox WHERE ${where} ORDER BY id DESC`).get();
+const calRow = inboxRow(`file_id = 'CALPHOTO'`);
+assert(calRow && calRow.kind === 'photo' && calRow.from_id === 111 && calRow.text === 'yillik kalendarim' && JSON.parse(calRow.raw).photo[0].file_id === 'CALPHOTO' && calRow.saved === 0, 'the photo is kept as it arrived');
+assert(inboxRow(`kind = 'button' AND text LIKE 'ci:%'`), 'button taps are kept too');
+await cron();
+assert(inboxRow(`id = ${calRow.id}`).saved === 1 && sqlite.prepare('SELECT data FROM inbox_files WHERE inbox_id = ?').get(calRow.id).data.length === 8, 'the cron saves the file itself');
 await say('/files'); show('/files');
-const fileCmd = lastText().match(/\/file_\d+/g)?.[0];
-assert(fileCmd && lastText().includes('yillik kalendarim'), '/files lists the photo');
-await say(fileCmd);
-assert(sent.at(-1).method === 'sendPhoto' && sent.at(-1).p.photo === 'CALPHOTO', '/file sends the photo back to the maintainer');
+assert(lastText().includes(`/file_${calRow.id}`) && lastText().includes('yillik kalendarim') && lastText().includes('saved'), '/files lists the photo');
+await say(`/file_${calRow.id}`);
+assert(sent.at(-1).method === 'copyMessage' && sent.at(-1).p.from_chat_id === 111 && sent.at(-1).p.message_id === calRow.message_id, '/file shows the original message');
+tgGone = true; // the message was deleted and Telegram no longer has the file: the saved bytes are sent
+await say(`/file_${calRow.id}`);
+tgGone = false;
+assert(sent.at(-1).method === 'sendDocument' && /<file 8B image\/jpeg>/.test(sent.at(-1).p.document), '/file falls back to the saved bytes');
+const beforeInbox = sent.length;
+await say('/inbox 80'); show('/inbox');
+const inboxOut = sent.slice(beforeInbox).filter((x) => x.method === 'sendMessage').map((x) => x.p.text).join('\n');
+assert(inboxOut.includes('yillik kalendarim') && inboxOut.includes('Azizbek (111)') && inboxOut.split('\n').length > 5, '/inbox lists every message');
+await say('/chat'); assert(lastText().includes('/chat_111'), '/chat lists who has written');
+const beforeChat = sent.length;
+await say('/chat 111 200');
+const chatOut = sent.slice(beforeChat).filter((x) => x.method === 'sendMessage').map((x) => x.p.text).join('\n');
+assert(chatOut.includes('👤') && chatOut.includes('🤖') && chatOut.includes('yillik kalendarim') && !chatOut.includes('/file_'), '/chat shows both sides, without maintenance output');
+
+// Edited messages and reactions are kept too. An edit is not acted on twice; he is told once to send it again.
+{
+  const hooks = sent.filter((x) => x.method === 'setWebhook');
+  assert(hooks.length === 1 && hooks[0].p.url === 'https://bot.example/telegram' && hooks[0].p.secret_token === 'sec' && hooks[0].p.allowed_updates.includes('edited_message') && hooks[0].p.allowed_updates.includes('message_reaction') && !('drop_pending_updates' in hooks[0].p),
+    'the cron asks Telegram once for edits and reactions too, same address and secret');
+  const notes = () => sent.filter((x) => x.p.text === O.uz.editedNote).length;
+  const evN = sqlite.prepare('SELECT COUNT(*) c FROM cal_events').get().c, n0 = notes();
+  await say('rahmat'); // the message he will edit
+  const mid = sqlite.prepare(`SELECT message_id FROM inbox WHERE text = 'rahmat' ORDER BY id DESC`).get().message_id;
+  const edit = (m, id = mid) => update({ edited_message: { message_id: id, from: owner, chat: { id: 111, type: 'private' }, edit_date: 1, ...m } });
+  const logged = () => sqlite.prepare(`SELECT COUNT(*) c FROM chat_log WHERE text LIKE '[edited%'`).get().c;
+  const l0 = logged();
+  await edit({ text: 'rahmat' }); // Telegram also reports changes the bot cannot see (a link preview): the text is the same
+  assert(notes() === n0 && logged() === l0 && sqlite.prepare(`SELECT COUNT(*) c FROM inbox WHERE kind = 'edit'`).get().c === 1, 'an "edit" with the same text is kept and not answered');
+  await edit({ text: 'ertaga soat 15:00 da Hilton mehmonxonasida investorlar bilan uchrashuv' });
+  assert(notes() === n0 + 1 && logged() === l0 + 1 && inboxRow(`kind = 'edit'`).text.includes('Hilton') && sqlite.prepare('SELECT COUNT(*) c FROM cal_events').get().c === evN, 'an edited message is kept and answered with a note, not acted on again');
+  await edit({ text: 'ertaga soat 16:00 da Hilton mehmonxonasida investorlar bilan uchrashuv' });
+  assert(notes() === n0 + 1 && sqlite.prepare(`SELECT COUNT(*) c FROM inbox WHERE kind = 'edit'`).get().c === 3, 'a second edit is kept without a second note');
+  await edit({ text: 'eski xabar, yangi matn' }, 7001);
+  assert(notes() === n0 + 1 && inboxRow('message_id = 7001').kind === 'edit', 'an edit of a message the archive never saw is kept, with no note');
+  await edit({ text: '/passport AZIZBEK TESTOV, FA1112223' }, 7002);
+  assert(!sqlite.prepare(`SELECT 1 FROM inbox WHERE raw LIKE '%FA1112223%'`).get() && !sqlite.prepare(`SELECT 1 FROM chat_log WHERE text LIKE '%FA1112223%'`).get(), 'an edited /passport message is never stored in plain');
+  await edit({ location: { latitude: 41.3, longitude: 69.2, live_period: 900 } }, 7003);
+  assert(notes() === n0 + 1 && inboxRow(`message_id = 7003`).kind === 'edit', 'a moving live location is kept silently');
+  await edit({ caption: 'yangi izoh', photo: [{ file_id: 'CALPHOTO', file_size: 90000, width: 1200, height: 900 }] }, 7004);
+  assert(inboxRow(`message_id = 7004`).file_id == null, 'a new caption on a saved photo does not save the photo twice');
+  await edit({ photo: [{ file_id: 'NEWPHOTO', file_size: 5000, width: 100, height: 100 }] }, 7005);
+  assert(inboxRow(`message_id = 7005`).file_id === 'NEWPHOTO', 'a replaced photo is saved');
+  // Passport data never reaches the archive in plain: not as a caption, not through the photo, not through a reply.
+  await update({ message: { message_id: ++msgId, from: owner, chat: { id: 111, type: 'private' }, caption: '/passport AZIZBEK TESTOV, FA7778889, 2031-05-01', photo: [{ file_id: 'PASSPHOTO', file_size: 70000, width: 900, height: 600 }] } });
+  const pp = inboxRow(`text = '/passport (hidden)'`);
+  assert(pp && pp.file_id == null && !sqlite.prepare(`SELECT 1 FROM inbox WHERE raw LIKE '%FA7778889%' OR raw LIKE '%PASSPHOTO%' OR text LIKE '%FA7778889%'`).get() && !sqlite.prepare(`SELECT 1 FROM chat_log WHERE text LIKE '%FA7778889%'`).get(),
+    'a /passport sent as a photo caption: neither the text nor the photo is kept');
+  await update({ message: { message_id: ++msgId, from: owner, chat: { id: 111, type: 'private' }, text: 'rahmat', reply_to_message: { message_id: 1, date: 1, from: owner, text: '/passport AZIZBEK TESTOV, FA5556667' }, quote: { text: 'FA5556667', position: 0 } } });
+  assert(!sqlite.prepare(`SELECT 1 FROM inbox WHERE raw LIKE '%FA5556667%'`).get() && JSON.parse(inboxRow(`text = 'rahmat'`).raw).reply_to_message.message_id === 1, 'a reply keeps only the id of the message it answers');
+  const before = sent.length;
+  await update({ message_reaction: { chat: { id: 111, type: 'private' }, message_id: 7001, user: owner, date: 1, old_reaction: [], new_reaction: [{ type: 'emoji', emoji: '👎' }] } });
+  assert(inboxRow(`kind = 'reaction'`).text === '👎' && inboxRow(`kind = 'reaction'`).from_id === 111 && sent.length === before, 'a reaction is kept, with no reply');
+  await update({ edited_message: { message_id: 7006, from: { id: 999, is_bot: false, first_name: 'X' }, chat: { id: 999, type: 'private' }, edit_date: 1, text: 'salom' } });
+  assert(sent.length === before && inboxRow(`from_id = 999 AND kind = 'edit'`), "a stranger's edit is kept and not answered");
+}
+
+
+// Any format: Word, Excel and PowerPoint are read; what cannot be read is said plainly, and still kept.
+const sendDoc = (file_id, file_name, mime_type, caption, size = 20000) => update({ message: { message_id: ++msgId, from: owner, chat: { id: 111, type: 'private' }, ...(caption ? { caption } : {}), document: { file_id, file_name, mime_type, file_size: size } } });
+await sendDoc('DOCX1', 'plan.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'yillik kalendar');
+assert(geminiCalls.at(-1) === 'readCalendar+media' && lastGeminiMime === 'text/plain' && lastGeminiText.includes('Germaniya, Berlin') && lastGeminiText.includes('{marked:FFFF00} 5–10 iyun'), 'a Word file is read (text and marked cells)');
+await tap(lastKb().match(/cj:\d+/)[0]);
+await sendDoc('XLSX1', 'plan.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'yillik kalendar');
+assert(lastGeminiText.includes('A2: 2027-06-05 | B2: 2027-06-10 | C2: Yaponiya safari') && lastGeminiText.includes('A6: {marked:FF0000} 25'), 'an Excel file is read (dates and coloured cells)');
+await tap(lastKb().match(/cj:\d+/)[0]);
+await sendDoc('PPTX1', 'plan.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'yillik kalendar');
+assert(lastGeminiText.includes('Yillik reja 2027') && lastGeminiText.includes('Avgust: Germaniya'), 'a PowerPoint file is read');
+await tap(lastKb().match(/cj:\d+/)[0]);
+const callsBeforeZip = geminiCalls.length;
+await sendDoc('ZIP1', 'arxiv.zip', 'application/zip', 'mana'); show('unreadable file');
+assert(lastText().includes('arxiv.zip') && lastText().includes('PDF') && geminiCalls.length === callsBeforeZip, 'a format that cannot be read is answered plainly');
+assert(inboxRow(`file_id = 'ZIP1'`)?.kind === 'document', 'and it is kept anyway');
+await update({ message: { message_id: ++msgId, from: owner, chat: { id: 111, type: 'private' }, sticker: { file_id: 'STK1', file_size: 3000, is_animated: false, is_video: false, emoji: '👍' } } });
+assert(lastText().includes('Word') && inboxRow(`file_id = 'STK1'`)?.kind === 'sticker', 'a sticker gets the "what I can read" answer and is kept');
+await update({ message: { message_id: ++msgId, from: owner, chat: { id: 111, type: 'private' }, location: { latitude: 41.3, longitude: 69.24 } } });
+assert(JSON.parse(inboxRow(`kind = 'location'`).raw).location.latitude === 41.3, 'a location is kept');
+await sendDoc('BIG1', 'katta.bin', 'application/octet-stream', null, 2500000);
+await sendDoc('HUGE1', 'film.mkv', 'video/x-matroska', null, 30 * 1024 * 1024);
+await sendDoc('BROKEN', 'buzilgan.bin', 'application/octet-stream', null, 500);
+await update({ message: { message_id: ++msgId, from: { id: 987654, is_bot: false, first_name: 'Begona' }, chat: { id: 987654, type: 'private' }, document: { file_id: 'STRANGER1', file_name: 'x.pdf', mime_type: 'application/pdf', file_size: 900 } } });
+for (let i = 0; i < 8; i++) await cron(); // a run saves a few files at a time
+const big = inboxRow(`file_id = 'BIG1'`);
+assert(big.saved === 1 && sqlite.prepare('SELECT COUNT(*) c, SUM(LENGTH(data)) n FROM inbox_files WHERE inbox_id = ?').get(big.id).c === 3 && sqlite.prepare('SELECT SUM(LENGTH(data)) n FROM inbox_files WHERE inbox_id = ?').get(big.id).n === 2500000, 'a large file is saved in pieces');
+assert(inboxRow(`file_id = 'HUGE1'`).saved === 2, 'a file over 20 MB stays on Telegram (its id is kept)');
+assert(inboxRow(`file_id = 'STRANGER1'`).saved === 5 && inboxRow(`file_id = 'STRANGER1'`).from_id === 987654, 'a stranger\'s message is kept, not their file');
+assert(inboxRow(`file_id = 'ZIP1'`).saved === 1 && inboxRow(`file_id = 'STK1'`).saved === 1, 'unreadable files and stickers are saved as well');
+tgGone = true; await say(`/file_${big.id}`); tgGone = false;
+assert(/<file 2500000B /.test(sent.at(-1).p.document), 'pieces are put back together');
+for (let i = 0; i < 6; i++) await cron();
+assert(inboxRow(`file_id = 'BROKEN'`).saved === 3 && sent.some((x) => x.method === 'sendMessage' && /could not be saved after 5 tries/.test(x.p.text)), 'a file that cannot be downloaded: 5 tries, then the maintainer is told');
+sqlite.exec('DROP TABLE inbox; DROP TABLE inbox_files');
+await say('rahmat');
+assert(inboxRow(`text = 'rahmat'`)?.kind === 'text', 'the archive tables are created by the bot when missing');
 
 await tap('sm:lt'); await say('Germaniya elchixonasiga viza arizasini tezlashtirish haqida rasmiy xat'); show('letter');
 const letter1 = sqlite.prepare('SELECT * FROM letters ORDER BY id DESC').get();
@@ -581,6 +838,21 @@ assert(lastKb().includes(`bl:${sTrip}`) && !lastKb().includes('aw:'), 'card: boo
   assert(lastText().includes('eng yaqin sanalardagi') && lastText().includes('12-noyabr (-1), 07:40'), 'nothing on his date: the nearest dates, clearly labelled');
   r = await realTrip('2026-12-01', '2026-12-05'); show('real fares: nothing');
   assert(status().status === 'draft' && lastText().includes('topilmadi') && lastKb().includes('"url":"https://www.aviasales.uz/search/TAS0112IST05121?marker=12345') && lastKb().includes(`ed:${r.id}`), 'nothing on Aviasales: said plainly, with a live-search link and "change dates", no invented flights');
+  // "Other options" and "cheaper?": never the same list again without a word
+  r = await realTrip('2026-11-12', '2026-11-15'); show('real fares: first list');
+  const firstList = lastText();
+  assert(firstList.includes('HY 271') && firstList.includes('TK 371'), 'first list: his date, then the nearest');
+  await tap(`ot:${r.id}`); await cron(); show('other options: nothing else');
+  assert(status().status === 'offers' && lastText().includes('boshqa reys topilmadi') && lastText().includes('HY 271'), 'other options, none left: said plainly, the list is shown again');
+  await say('arzonroq'); await cron(); show('cheaper: nothing');
+  assert(lastText().includes('bundan arzoni topilmadi') && lastText().includes('412 USD'), 'cheaper, none: said plainly with the cheapest price');
+  cheapNear = true;
+  await say('arzonroq'); await cron(); show('cheaper: a nearby day');
+  assert(lastText().includes('Yaqin kunlarda arzonroq') && lastText().includes('PC 101') && lastText().includes('13-noyabr (+1), 22:10') && lastText().includes('300 USD') && !lastText().includes('HY 271'), 'cheaper on a nearby day: shown with its date marked');
+  await tap(`ot:${r.id}`); await cron();
+  assert(lastText().includes('boshqa reys topilmadi') && lastText().includes('PC 101'), 'after that, other options: nothing new, all flights listed');
+  cheapNear = false;
+  await tap(`cx:${r.id}`); await tap(`cy:${r.id}`);
   delete env.TRAVELPAYOUTS_TOKEN; delete env.TRAVELPAYOUTS_MARKER;
 }
 
@@ -648,6 +920,30 @@ assert(status().status === 'collecting' && lastText().includes('«Idin» degan s
 await say('Guanjovga');
 assert(status().status === 'draft' && lastText().includes('Guanchjou') && !lastText().includes('topa olmadim'), 'the corrected city clears the question');
 await say('/cancel'); await tap(`cy:${status().id}`);
+// real case: an exact day from an earlier message must not survive a switch to approximate dates
+await say('Idinga ketmoqchimana');
+await say('Guanchjouga oy oʻrtalarida, qaysi kuni arzon boʻlsa');
+{ const f = JSON.parse(sqlite.prepare('SELECT fields FROM trips WHERE id = ?').get(status().id).fields);
+  assert(f.destination === 'Guanchjou' && f.date_flex && !f.date_from && !f.destination_unknown, 'approximate dates replace an exact day given earlier'); }
+await say('/cancel'); await tap(`cy:${status().id}`);
+
+// real case (seen once with the real Gemini): he gives an exact date and the reading comes back without it: read once more
+{ const n = geminiCalls.filter((c) => c === 'parseRequest').length;
+  await say(`Parijga ${localISO(9)} kuni, 2 kishi, bir tomonga`); show('a date left out by the first reading');
+  const f = JSON.parse(sqlite.prepare('SELECT fields FROM trips WHERE id = ?').get(status().id).fields);
+  assert(geminiCalls.filter((c) => c === 'parseRequest').length === n + 2 && f.date_from === localISO(9) && f.one_way === true && f.travelers === 2 && status().status === 'draft',
+    'a written date missing from the reading: the message is read once more and the date is kept');
+  await say('/cancel'); await tap(`cy:${status().id}`);
+  // a message with no date in it is read once, as before
+  const m = geminiCalls.filter((c) => c === 'parseRequest').length;
+  await say('Idinga ketmoqchimana');
+  assert(geminiCalls.filter((c) => c === 'parseRequest').length === m + 1, 'a message without a date is read once');
+  await say('/cancel'); await tap(`cy:${status().id}`);
+  // both readings without the date: he is asked "when", with no third call and no error
+  parijBlind = true; const k = geminiCalls.filter((c) => c === 'parseRequest').length;
+  await say('Parijga 04.02 kuni');
+  assert(geminiCalls.filter((c) => c === 'parseRequest').length === k + 2 && status().status === 'collecting' && lastText().includes('❓'), 'still no date after the second reading: he is asked, nothing invented');
+  parijBlind = false; await say('/cancel'); await tap(`cy:${status().id}`); }
 
 // a country instead of a city (real case: "ertaga Xitoyga"): city buttons; "show the flights" starts the search
 await say('ertaga Xitoyga uchishim kerak, taqdimotga'); show('country instead of a city');
@@ -861,6 +1157,29 @@ assert(alerts() === a0 + 1 && sent.at(-1).p.chat_id === '111', 'repeated glitche
 a0 = alerts();
 await reportError(env, new Error('TypeError: x is undefined'), 'update 1');
 assert(alerts() === a0 + 1, 'a real error alerts at once');
+
+// The daily self-check: live fares, the archive and Gemini. A failure alerts the maintainer, once.
+{
+  env.TRAVELPAYOUTS_TOKEN = 'tp-test'; env.SELF_CHECK = 'on'; anyDateFares = true;
+  await say('/health'); show('/health');
+  assert(lastText().includes('All checks passed') && lastText().includes('Tashkent–Istanbul') && lastText().includes('read back identical') && lastText().includes('gemini'), '/health: flights, archive and Gemini are checked');
+  const healthRuns = () => sqlite.prepare(`SELECT COUNT(*) c FROM events WHERE action = 'health' AND actor = 'cron' AND detail NOT LIKE 'started%'`).get().c;
+  const h0 = healthRuns();
+  await cron();
+  assert(healthRuns() === h0, 'checked a moment ago: the cron does not repeat it');
+  advance(27 * 60); faresDown = true; a0 = alerts();
+  await cron(); await cron();
+  assert(healthRuns() === h0 + 1 && alerts() === a0 + 1 && /daily self-check failed: flights Tashkent–Istanbul: Aviasales fares HTTP 401|daily self-check failed: flights Tashkent–Istanbul/.test(sent.filter((x) => x.method === 'sendMessage').at(-1).p.text), 'a day later it runs once; a dead Aviasales token alerts the maintainer');
+  assert(sqlite.prepare('SELECT COUNT(*) c FROM inbox_files WHERE inbox_id = -1').get().c === 0, 'the test file is removed');
+  // A new version of the Worker checks itself once, right after it is deployed.
+  faresDown = false;
+  const h1 = healthRuns();
+  env.CF_VERSION_METADATA = { id: 'version-2' };
+  await cron(); await cron();
+  assert(healthRuns() === h1 + 1 && sqlite.prepare(`SELECT detail FROM events WHERE action = 'health' ORDER BY id DESC`).get().detail.includes('"version":"version-2"'), 'a newly deployed version checks itself once');
+  delete env.CF_VERSION_METADATA;
+  faresDown = false; anyDateFares = false; env.SELF_CHECK = 'off'; delete env.TRAVELPAYOUTS_TOKEN;
+}
 assert(tgErrors.length === 0, 'Telegram would accept every message' + (tgErrors.length ? ': ' + tgErrors.join(' | ') : ''));
 
 console.log('\nGemini calls:', geminiCalls.join(', '));

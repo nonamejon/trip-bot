@@ -18,8 +18,11 @@ import { toAgent, openAgentThread, mirror, isMock, isSearch } from './agent.js';
 import { queueSearch, bookingComUrl, safeUrl } from './search.js';
 import { aviasalesUrl } from './aviasales.js';
 import { tripIcs } from './files.js';
+import { officeKind, officeText } from './office.js';
+import { fileBytes, SAVED } from './archive.js';
+import { healthCheck } from './health.js';
 import { O, AL, agentLang, PICK_TEXT, PICK_BUTTONS, COMMANDS, KB_TRIPS, KB_SEC } from './i18n.js';
-import { secMenu, importEvents, addEvent, addReminder, showAgenda, listReminders, doTranslate, doLetter, doRevise, handleSecCallback } from './secretary.js';
+import { secMenu, importEvents, addEvent, changeEvent, eventsForRouter, addReminder, showAgenda, listReminders, doTranslate, doLetter, doRevise, handleSecCallback } from './secretary.js';
 
 // Only "where" and "roughly when" block a request; the rest is asked as optional and he can send without it.
 // Baggage is never asked: the agent states the allowance of each fare.
@@ -39,6 +42,8 @@ const datesLine = (S, f, lang, Q = '?') => {
     + (f.date_flex ? ` · ${S.flexible}: ${f.date_flex}` : '');
 };
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+// A date written in the message: 2027-02-04, 04.02, 4-fevral, 4 февраля.
+const DATED = /\d{4}-\d{2}-\d{2}|\b\d{1,2}[./]\d{1,2}\b|\b\d{1,2}\s*[-–]?\s*(yanv|fevr|mart|apr|may|iyun|iyul|avg|sent|okt|noy|dek|янв|фев|мар|апр|ма[йя]|июн|июл|авг|сен|окт|ноя|дек)/i;
 const isTime = (s) => /^\d{2}:\d{2}$/.test(s || '');
 const MAX_MEDIA = 15 * 1024 * 1024;
 
@@ -200,10 +205,12 @@ async function tripText(env, L, lang, t) {
   const rem = await all(env, 'SELECT * FROM reminders WHERE trip_id = ? ORDER BY due_at', t.id);
   return [
     `<b>${L.booked}: ${esc(f.origin || L.origin)} → ${esc(f.destination || '?')}</b> · ${t.code}`, '',
-    `${L.out}: ${dshort(f.date_from, lang)}${o.outbound ? ' · ' + esc(o.outbound) : ''}${o.airline ? ' · ' + esc(o.airline) : ''}`,
+    // Options built from the fares already start with the date ("5-yanvar, 04:20 ..."); do not print it twice.
+    `${L.out}: ${o.src === 'aviasales' && o.outbound ? '' : dshort(f.date_from, lang) + (o.outbound ? ' · ' : '')}${o.outbound ? esc(o.outbound) : ''}${o.airline ? ' · ' + esc(o.airline) : ''}`,
     ...(o.return || f.date_to ? [`${L.back}: ${o.return ? esc(o.return) : dshort(f.date_to, lang)}`] : []),
-    `${L.hotel}: ${esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.seeVoucher)}`,
-    `${L.total}: ${esc(money(o, lang))} · ${esc(refundWord(o.refund, lang))}`, '',
+    // Search mode: he books the hotel himself and the fare terms are on Aviasales, so nothing is claimed about them.
+    ...(o.hotel || !isSearch(env) ? [`${L.hotel}: ${esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.seeVoucher)}`] : []),
+    ...(o.total_price != null || !isSearch(env) ? [`${L.total}: ${esc(money(o, lang))}${o.refund && o.refund !== 'unknown' ? ' · ' + esc(refundWord(o.refund, lang)) : ''}`] : []), '',
     rem.length ? `${L.reminders}:\n` + rem.map((r) => `· ${{ checkin: L.remCheckin, leave: L.remLeave, checkin_back: L.remCheckinBack, leave_back: L.remLeaveBack }[r.type] || r.type}: ${fmtLocal(env, r.due_at, lang)}`).join('\n')
       : L.noFlightTime,
   ].join('\n');
@@ -215,7 +222,7 @@ const offersVer = (t) => ((t.offers_at || 0) % 46656).toString(36);
 const STEP_ORDER = ['draft', 'sent', 'offers', 'chosen', 'booked', 'done'];
 // In search mode a few steps read differently (no agent).
 const modeL = (env, L) => (isSearch(env)
-  ? { ...L, steps: { ...L.steps, ...L.stepsSearch }, statusWord: { ...L.statusWord, ...L.statusWordSearch }, btnApprove: L.btnApproveSearch, btnApproveShort: L.btnApproveSearch, passportNote: null, ...L.search }
+  ? { ...L, steps: { ...L.steps, ...L.stepsSearch }, statusWord: { ...L.statusWord, ...L.statusWordSearch }, btnApprove: L.btnApproveSearch, btnApproveShort: L.btnApproveSearch, passportNote: null, ...L.search, ...(env.TRAVELPAYOUTS_TOKEN ? { baggageByFare: L.baggageOnAviasales } : {}) }
   : L);
 
 function statusText(env, L, lang, t) {
@@ -257,17 +264,32 @@ function docMime(d) {
   return EXT_MIME[ext] || m;
 }
 
-// tooLarge: the message to show when the file is over the limit.
-async function mediaOf(env, msg, tooLarge) {
-  let fileId, mime, size;
+// What Gemini can open itself. Anything else goes through office.js (Word, Excel, PowerPoint, text) or is refused politely.
+const NATIVE = /^(application\/pdf|image\/(jpeg|png|webp|heic|heif)|audio\/|video\/)/;
+// The message's file, ready for Gemini: [{ mime, b64 }] or []. L: his strings, for "too large" / "cannot read this type".
+async function mediaOf(env, msg, L) {
+  let fileId, mime, size, office = null;
   if (msg.voice) ({ file_id: fileId, file_size: size } = msg.voice), (mime = msg.voice.mime_type || 'audio/ogg');
   else if (msg.audio) ({ file_id: fileId, file_size: size } = msg.audio), (mime = msg.audio.mime_type || 'audio/mpeg');
   else if (msg.photo?.length) ({ file_id: fileId, file_size: size } = msg.photo[msg.photo.length - 1]), (mime = 'image/jpeg');
   else if (msg.video_note) ({ file_id: fileId, file_size: size } = msg.video_note), (mime = 'video/mp4');
-  else if (msg.document && /^(application\/pdf|image\/|audio\/)/.test(docMime(msg.document))) ({ file_id: fileId, file_size: size } = msg.document), (mime = docMime(msg.document));
+  else if (msg.video) ({ file_id: fileId, file_size: size } = msg.video), (mime = /^video\//.test(msg.video.mime_type || '') ? msg.video.mime_type : 'video/mp4');
+  else if (msg.document && !msg.animation) {
+    ({ file_id: fileId, file_size: size } = msg.document);
+    mime = docMime(msg.document);
+    if (!NATIVE.test(mime)) {
+      office = officeKind(mime, msg.document.file_name);
+      if (!office) throw Object.assign(new Error('unsupported file'), { userText: L.cantReadFile(esc(msg.document.file_name || '')) });
+    }
+  }
   if (!fileId) return [];
-  if (size && size > MAX_MEDIA) throw Object.assign(new Error('file too large'), { userText: tooLarge });
-  return [{ mime, b64: b64(await download(env, fileId)) }];
+  if (size && size > MAX_MEDIA) throw Object.assign(new Error('file too large'), { userText: L.tooLarge });
+  const bytes = await download(env, fileId);
+  if (!office) return [{ mime, b64: b64(bytes) }];
+  let text = '';
+  try { text = await officeText(bytes, office); } catch (e) { await reportError(env, e, 'officeText ' + (msg.document.file_name || '')); }
+  if (!text) throw Object.assign(new Error('empty file'), { userText: L.emptyFile(esc(msg.document.file_name || '')) });
+  return [{ mime: 'text/plain', b64: b64(new TextEncoder().encode(text)) }];
 }
 
 export async function handleOwnerMessage(env, msg) {
@@ -285,17 +307,15 @@ export async function handleOwnerMessage(env, msg) {
   if (KB_SEC.has(text)) { await clearMode(env, uid); return secMenu(env, chat, L); }
 
   let media;
-  try { media = await mediaOf(env, msg, L.tooLarge); } catch (e) { if (e.userText) return send(env, chat, e.userText); throw e; }
+  try { media = await whileTyping(env, chat, () => mediaOf(env, msg, L)); } catch (e) { if (e.userText) return send(env, chat, e.userText); throw e; }
   if (!text && !media.length) return send(env, chat, L.canRead);
   const isVoice = media.length > 0 && /^(audio|video)\//.test(media[0].mime);
 
   // A button asked for this message (translate mode, a letter, a note for the agent, ...)
   // Conversation memory: the recent chat (read before this message is logged), and this message.
   const history = await recentChat(env, uid, 20, msg.from.first_name);
-  const kind = msg.voice || msg.audio ? '[voice note]' : msg.video_note ? '[video message]' : msg.photo ? '[photo]' : msg.document ? `[file ${msg.document.file_name || ''}]` : '';
+  const kind = msg.voice || msg.audio ? '[voice note]' : msg.video_note ? '[video message]' : msg.video ? '[video]' : msg.photo ? '[photo]' : msg.document ? `[file ${msg.document.file_name || ''}]` : '';
   const logId = await logChat(env, uid, 'in', [kind, text].filter(Boolean).join(' '));
-  const file = msg.voice || msg.audio || msg.video_note || msg.document || msg.photo?.[msg.photo.length - 1];
-  if (file?.file_id) await logEvent(env, 'owner', 'file_in', null, JSON.stringify({ uid, kind: msg.photo ? 'photo' : msg.voice ? 'voice' : msg.audio ? 'audio' : msg.video_note ? 'video_note' : 'document', file_id: file.file_id, name: msg.document?.file_name || null, caption: text.slice(0, 200) || null }));
 
   const mode = await getMode(env, uid);
   if (mode && mode.mode !== 'clarify') return handleMode(env, msg, uid, chat, L, lang, mode, text, media, isVoice);
@@ -305,7 +325,8 @@ export async function handleOwnerMessage(env, msg) {
   // A request still being filled in, untouched for 2 days, is not continued: a new trip message starts a fresh one.
   const filling = t && ['collecting', 'draft'].includes(t.status) && t.updated_at > Date.now() - 2 * DAY ? t : null;
   let r;
-  try { r = await whileTyping(env, chat, () => routeMessage(env, text, media, { lang, trip: t && { code: t.code, status: t.status, destination: t.fields.destination }, pending: mode?.arg || null, history, name: msg.from.first_name || null })); }
+  const events = await eventsForRouter(env, uid); // so he can cancel or move one by name
+  try { r = await whileTyping(env, chat, () => routeMessage(env, text, media, { lang, trip: t && { code: t.code, status: t.status, destination: t.fields.destination }, pending: mode?.arg || null, history, name: msg.from.first_name || null, events })); }
   catch (e) {
     await reportError(env, e, 'routeMessage');
     // While a trip request is being filled in, a message that could not be routed is most likely part of it.
@@ -355,7 +376,9 @@ export async function handleOwnerMessage(env, msg) {
       // The trip he is on: the latest one whose flight has already left; else his only/next booked one.
       const row = await one(env, `SELECT id FROM trips WHERE owner_id = ? AND status IN ('booked', 'chosen')
         ORDER BY (flight_at IS NOT NULL AND flight_at <= ?) DESC, CASE WHEN flight_at <= ? THEN -flight_at ELSE flight_at END LIMIT 1`, uid, Date.now(), Date.now());
-      return row ? finishTrip(env, await getTrip(env, row.id), L, chat) : send(env, chat, L.noTrip);
+      // No booked trip: the request he has open (options shown, or still being filled in) is what he means.
+      const target = row ? await getTrip(env, row.id) : t;
+      return target ? finishTrip(env, target, L, chat) : send(env, chat, L.noTrip);
     }
     case 'trip_cancel':
       if (!t) return send(env, chat, L.noCancel);
@@ -367,6 +390,12 @@ export async function handleOwnerMessage(env, msg) {
       if (r.question || !isDate(r.ev_date)) return askAgain(r.question || L.chatFallback);
       if (!(await addEvent(env, uid, chat, L, lang, r))) return askAgain(L.eventPast);
       return;
+    case 'event_change': { // cancel or move an event already in his calendar
+      const res = await changeEvent(env, uid, chat, L, lang, r);
+      if (res === 'when') return askAgain(r.question || L.moveWhen);
+      if (res === 'past') return askAgain(L.movePast);
+      return;
+    }
     case 'events_many': return importEvents(env, uid, chat, L, lang, useText, useMedia);
     case 'reminder':
       if (r.question || !isDate(r.rm_date)) return askAgain(r.question || L.chatFallback);
@@ -492,9 +521,10 @@ async function tripCard(env, chat, L, lang, t) {
     lines.push('', `<b>${L.bookingTitle}: ${esc(o.label)}</b> · ${esc(money(o, lang))}`,
       `${L.flight}: ${esc([o.airline, o.outbound, o.stops].filter(Boolean).join(' · ') || L.notStated)}`);
     if (o.return) lines.push(`${L.back}: ${esc(o.return)}`);
-    lines.push(`${L.hotel}: ${esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.notStated)}`);
+    const known = o.src !== 'aviasales' && !isSearch(env); // without an agent nobody states a hotel or refund terms: no empty lines
+    if (o.hotel || known) lines.push(`${L.hotel}: ${esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.notStated)}`);
     if (o.baggage) lines.push(`${L.baggage}: ${esc(o.baggage)}`);
-    lines.push(`${L.cancellation}: ${esc(refundWord(o.refund, lang))}${o.refund_note ? ` (${esc(o.refund_note)})` : ''}`);
+    if (known || (o.refund && o.refund !== 'unknown')) lines.push(`${L.cancellation}: ${esc(refundWord(o.refund, lang))}${o.refund_note ? ` (${esc(o.refund_note)})` : ''}`);
   }
   if (t.flight_at) lines.push(`🛫 ${fmtLocal(env, t.flight_at, lang)}`);
   if (t.status === 'sent' && t.due_at && !isSearch(env)) lines.push('', L.agentDue(fmtLocal(env, t.due_at, lang)));
@@ -535,8 +565,19 @@ async function buildRequest(env, uid, chat, t, text, media, L, lang, heardText =
     }
   }
   let r;
-  try { r = await whileTyping(env, chat, () => parseRequest(env, t.fields, text, media, lang, history)); }
-  catch (e) { await reportError(env, e, 'parseRequest'); return send(env, chat, L.readFail); }
+  const read = () => parseRequest(env, t.fields, text, media, lang, history);
+  const dateless = (x) => !x.date_from && !x.date_to && !x.date_flex && !x.window_from;
+  try {
+    r = await whileTyping(env, chat, async () => {
+      const a = await read();
+      // He wrote a date and the reading has none: Gemini now and then leaves a field out (seen once in a full run,
+      // not repeatable). Read the message once more instead of asking him "when?" again.
+      if (!DATED.test(text || '') || !dateless(a)) return a;
+      await logEvent(env, 'bot', 'parse_again', t.id, String(text).slice(0, 200));
+      const b = await read().catch(() => null);
+      return b && !dateless(b) ? b : a;
+    });
+  } catch (e) { await reportError(env, e, 'parseRequest'); return send(env, chat, L.readFail); }
 
   // Take Gemini's values, then drop anything that cannot be right.
   const before = { ...t.fields };
@@ -545,6 +586,8 @@ async function buildRequest(env, uid, chat, t, text, media, L, lang, heardText =
   if (r.destination && !r.destination_unknown) delete t.fields.destination_unknown; // a real place now
   if (r.destination && r.destination !== before.destination && !r.destination_kind) t.fields.destination_kind = 'city'; // a new place named without a kind
   if (r.date_from && r.date_from !== before.date_from && !r.date_flex) { delete t.fields.date_flex; delete t.fields.window_from; delete t.fields.window_to; }
+  // The other way round: he now gives approximate dates and no exact day, so an exact day from before no longer holds.
+  if ((r.date_flex || r.window_from) && !r.date_from) { delete t.fields.date_from; if (!r.date_to) delete t.fields.date_to; }
   for (const k of ['date_from', 'date_to', 'window_from', 'window_to']) if (t.fields[k] && !isDate(t.fields[k])) delete t.fields[k];
   for (const k of ['origin_iata', 'destination_iata']) if (t.fields[k] && !/^[A-Z]{3}$/.test(t.fields[k])) delete t.fields[k];
   if (t.fields.date_from && t.fields.date_to && t.fields.date_to < t.fields.date_from) delete t.fields.date_to;
@@ -599,8 +642,11 @@ async function ownerCommand(env, msg, text) {
   const arg = rest.join(' ').trim();
   const c = cmd.toLowerCase().replace(/@.*$/, '');
 
-  if (isMaintainer(env, uid) && /^\/file_\d+$/.test(c)) return ADMIN['/file'](env, chat, c.slice(6)); // tappable link from /files
-  if (isMaintainer(env, uid) && ADMIN[c]) return ADMIN[c](env, chat, arg);
+  // Maintenance output is not part of his conversation: it stays out of chat_log (and so out of Gemini's context).
+  const quiet = { ...env, noChatLog: true };
+  if (isMaintainer(env, uid) && /^\/(file|chat)_\d+$/.test(c)) return ADMIN[c.slice(0, 5)](quiet, chat, c.slice(6)); // tappable links from /inbox, /files, /chat
+  // (/fire sends users their real reminders: those are part of their conversation and stay in the log)
+  if (isMaintainer(env, uid) && ADMIN[c]) return ADMIN[c](c === '/fire' ? env : quiet, chat, arg);
   if (!isOwner(env, uid)) return;
   await logChat(env, uid, 'in', c === '/passport' ? '/passport (hidden)' : text);
 
@@ -646,7 +692,9 @@ async function myTrips(env, L, lang, uid, chat) {
 // Names for maintainer output: members table, else the Telegram id.
 async function whoIs(env) {
   const m = new Map((await all(env, 'SELECT telegram_id, name, username FROM members')).map((r) => [r.telegram_id, r.name || (r.username && '@' + r.username)]));
-  return (id) => m.get(+id) || String(id);
+  const seen = await all(env, `SELECT from_id, json_extract(raw, '$.from.first_name') name FROM inbox WHERE id IN (SELECT MAX(id) FROM inbox WHERE from_id IS NOT NULL GROUP BY from_id)`).catch(() => []);
+  for (const r of seen) if (r.name && !m.get(r.from_id)) m.set(r.from_id, r.name);
+  return (id) => (m.get(+id) ? `${m.get(+id)} (${id})` : String(id));
 }
 
 const ADMIN = {
@@ -699,32 +747,64 @@ const ADMIN = {
     const rows = await all(env, 'SELECT * FROM jobs WHERE done_at IS NULL ORDER BY due_at');
     return send(env, chat, rows.length ? rows.map((j) => `${j.kind} · ${code(j.trip_id)} · due ${hmLocal(env, j.due_at)}`).join('\n') : 'No pending mock-agent jobs.');
   },
-  async '/files'(env, chat, arg) { // photos, voice notes and files people sent (newest first); /file <n> shows one
-    const n = Math.min(parseInt(arg, 10) || 15, 40);
-    const rows = await all(env, `SELECT id, ts, detail FROM events WHERE action = 'file_in' ORDER BY id DESC LIMIT ?`, n);
-    if (!rows.length) return send(env, chat, 'No files yet.');
+  // Everything people sent the bot is kept (archive.js). /inbox: every message; /files: only those with a file.
+  // Both take an optional Telegram id and a count: "/files 116590869 30". /file_<n> shows one as it was sent.
+  async '/inbox'(env, chat, arg, onlyFiles = false) {
+    const nums = String(arg || '').match(/\d+/g) || [];
+    const who = nums.find((n) => n.length > 5), n = Math.min(+(nums.find((x) => x.length <= 5) || 20), 60);
+    let rows;
+    try {
+      rows = await all(env, `SELECT id, ts, from_id, kind, text, file_name, size, saved FROM inbox WHERE kind <> 'button'${onlyFiles ? ' AND file_id IS NOT NULL' : ''}${who ? ' AND from_id = ?' : ''} ORDER BY id DESC LIMIT ?`, ...(who ? [+who] : []), n);
+    } catch (e) { if (/no such table/i.test(String(e?.message))) rows = []; else throw e; }
+    if (!rows.length) return send(env, chat, onlyFiles ? 'No files yet.' : 'Nothing yet.');
     const names = await whoIs(env);
-    return send(env, chat, rows.map((r) => { const d = JSON.parse(r.detail);
-      return `/file_${r.id} · ${fmtLocal(env, r.ts)} · ${esc(names(d.uid))} · ${d.kind}${d.name ? ' ' + esc(d.name) : ''}${d.caption ? ' · ' + esc(d.caption.slice(0, 60)) : ''}`; }).join('\n'));
+    const state = { [SAVED.pending]: 'saving…', [SAVED.yes]: 'saved', [SAVED.tooBig]: 'on Telegram only (over 20 MB)', [SAVED.failed]: 'not saved', [SAVED.full]: 'on Telegram only (archive full)', [SAVED.skipped]: 'not saved (no access)' };
+    return sendLong(env, chat, rows.map((r) => {
+      const file = r.kind === 'text' ? '' : ` · ${r.kind}${r.file_name && !/^(photo\.jpg|voice\.ogg|video(_note)?\.mp4)$/.test(r.file_name) ? ' ' + esc(r.file_name) : ''}${r.size ? ` ${Math.max(1, Math.round(r.size / 1024))} KB` : ''}${r.kind !== 'text' && state[r.saved] && r.size != null ? `, ${state[r.saved]}` : ''}`;
+      return `/file_${r.id} · ${fmtLocal(env, r.ts)} · ${esc(names(r.from_id))}${file}${r.text ? ' · ' + esc(r.text.replace(/\s+/g, ' ').slice(0, 80)) : ''}`;
+    }).join('\n'));
   },
+  async '/files'(env, chat, arg) { return ADMIN['/inbox'](env, chat, arg, true); },
   async '/file'(env, chat, arg) {
-    const r = await one(env, `SELECT ts, detail FROM events WHERE id = ? AND action = 'file_in'`, parseInt(String(arg).replace(/\D/g, ''), 10) || 0);
-    if (!r) return send(env, chat, 'Usage: /file 123 (numbers from /files)');
-    const d = JSON.parse(r.detail);
-    const method = { photo: ['sendPhoto', 'photo'], voice: ['sendVoice', 'voice'], audio: ['sendAudio', 'audio'], video_note: ['sendVideoNote', 'video_note'] }[d.kind] || ['sendDocument', 'document'];
-    const caption = `${(await whoIs(env))(d.uid)} · ${fmtLocal(env, r.ts)}${d.caption ? ' · ' + d.caption : ''}`.slice(0, 1000);
-    return tg(env, method[0], { chat_id: chat, [method[1]]: d.file_id, ...(d.kind === 'video_note' ? {} : { caption }) });
+    const r = await one(env, 'SELECT * FROM inbox WHERE id = ?', parseInt(String(arg).replace(/\D/g, ''), 10) || 0).catch(() => null);
+    if (!r) return send(env, chat, 'Usage: /file_123 (numbers from /inbox or /files)');
+    await send(env, chat, `<b>#${r.id}</b> · ${fmtLocal(env, r.ts)} · ${esc((await whoIs(env))(r.from_id))} · ${r.kind}${r.file_name ? ' ' + esc(r.file_name) : ''}`);
+    // 1) the original message, exactly as sent (any type); 2) the file by its Telegram id; 3) the saved bytes.
+    try { return await tg(env, 'copyMessage', { chat_id: chat, from_chat_id: r.chat_id, message_id: r.message_id }); } catch { /* deleted in his chat */ }
+    if (r.file_id) {
+      const method = { photo: ['sendPhoto', 'photo'], voice: ['sendVoice', 'voice'], audio: ['sendAudio', 'audio'], video: ['sendVideo', 'video'], video_note: ['sendVideoNote', 'video_note'], animation: ['sendAnimation', 'animation'], sticker: ['sendSticker', 'sticker'] }[r.kind] || ['sendDocument', 'document'];
+      const caption = ['sticker', 'video_note'].includes(r.kind) || !r.text ? {} : { caption: r.text.slice(0, 1000) };
+      try { return await tg(env, method[0], { chat_id: chat, [method[1]]: r.file_id, ...caption }); } catch { /* Telegram no longer has it */ }
+      const bytes = await fileBytes(env, r.id);
+      if (bytes) return tgUpload(env, 'sendDocument', { chat_id: chat, ...caption }, 'document', r.file_name || `file_${r.id}`, bytes, r.mime || 'application/octet-stream');
+      return send(env, chat, 'This file is no longer on Telegram and its bytes were not saved.');
+    }
+    const raw = JSON.parse(r.raw || '{}');
+    return send(env, chat, r.text ? esc(r.text) : `<pre>${esc(JSON.stringify(raw[r.kind] ?? raw, null, 1)).slice(0, 3500)}</pre>`);
   },
-  async '/chat'(env, chat, arg) { // /chat <telegram id> [n]: both sides of one person's chat with the bot (last 30 days)
+  async '/chat'(env, chat, arg) { // /chat <telegram id> [n]: both sides of one person's chat with the bot (text; files are in /files)
     const [id, cnt] = String(arg || '').split(/\s+/);
     if (!/^\d+$/.test(id || '')) {
       const rows = await all(env, 'SELECT owner_id, COUNT(*) c, MAX(ts) last FROM chat_log GROUP BY owner_id ORDER BY last DESC');
       const names = await whoIs(env);
-      return send(env, chat, rows.length ? `Usage: /chat <id> [n]\n\n${rows.map((r) => `<code>${r.owner_id}</code> ${esc(names(r.owner_id))} · ${r.c} lines · last ${fmtLocal(env, r.last)}`).join('\n')}` : 'No chats.');
+      return send(env, chat, rows.length ? `Tap one (or /chat 123456 50 for the last 50 lines):\n\n${rows.map((r) => `/chat_${r.owner_id} · ${esc(names(r.owner_id))} · ${r.c} lines · last ${fmtLocal(env, r.last)}`).join('\n')}` : 'No chats.');
     }
     const rows = await all(env, 'SELECT dir, text, ts FROM chat_log WHERE owner_id = ? ORDER BY id DESC LIMIT ?', +id, Math.min(parseInt(cnt, 10) || 30, 100));
     if (!rows.length) return send(env, chat, 'Nothing logged for that id.');
     return sendLong(env, chat, rows.reverse().map((r) => `<b>${r.dir === 'in' ? '👤' : '🤖'} ${fmtLocal(env, r.ts)}</b>\n${esc(r.text)}`).join('\n\n'));
+  },
+  async '/health'(env, chat) { // the daily self-check, now: live flight fares, the file archive, Gemini
+    await send(env, chat, 'Checking: live flights, the archive and Gemini (about 15 seconds)…');
+    const r = await healthCheck(env);
+    await logEvent(env, 'admin', 'health', null, JSON.stringify(r).slice(0, 6000));
+    const lines = Object.entries(r.checks).map(([name, c]) => {
+      if (c.error) return `❌ <b>${esc(name)}</b>\n${esc(c.error)}`;
+      const v = c.result;
+      if (typeof v === 'string') return `✅ <b>${esc(name)}</b> · ${esc(v)}`;
+      if (!v.options.length) return `⚠️ <b>${esc(name)}</b> · the request worked, but Aviasales has no fares for these dates right now (its data comes from recent searches; not a fault of the bot)`;
+      return `✅ <b>${esc(name)}</b> · ${v.fares} fares, ${v.options.length} options${v.note ? `\n<i>${esc(v.note.replace(/<[^>]+>/g, ''))}</i>` : ''}\n${v.options.map((o) => '• ' + esc(o.split(' | ').slice(0, 5).join(' | '))).join('\n')}`;
+    });
+    return sendLong(env, chat, `${r.ok ? '✅ <b>All checks passed</b>' : '❌ <b>Something is wrong</b>'}\n\n${lines.join('\n\n')}`);
   },
   async '/now'(env, chat) {
     // Makes every waiting mock-agent job due now, so you do not have to wait.
@@ -830,6 +910,7 @@ async function approve(env, t) {
   t.sent_at = Date.now();
   t.due_at = t.sent_at + (Number(env.AGENT_SLA_MIN) || 240) * MIN;
   t.sla_reminded = 0; t.clarify_asked = 0; t.agent_texts = []; t.offers = [];
+  delete t.fields.shown; delete t.fields.shown_min; // a fresh search: nothing has been shown yet
   await setStatus(env, t, 'sent', 'owner');
   await openAgentThread(env, t);
   await toAgent(env, t, templateText(env, t), 'request');
@@ -919,7 +1000,7 @@ export async function handleAgentMessage(env, msg) {
       return handleAgentDocs(env, t, [{ name: msg.document?.file_name || 'photo.jpg', file_id: d.file_id }], text);
     }
     let media = [];
-    try { media = await mediaOf(env, msg, AL(env).unreadable); } catch (e) { return send(env, env.AGENT_CHAT_ID, e.userText || AL(env).unreadable); }
+    try { const u = AL(env).unreadable; media = await mediaOf(env, msg, { tooLarge: u, cantReadFile: () => u, emptyFile: () => u }); } catch (e) { return send(env, env.AGENT_CHAT_ID, e.userText || AL(env).unreadable); }
     return handleAgentText(env, t, text, media);
   }
   if (text) return handleAgentText(env, t, text, []);
@@ -1311,7 +1392,6 @@ export async function runChecks(env) {
     await reportError(env, new Error(`message not answered: update ${u.update_id} never finished (cut off by a time limit?)`), 'watchdog');
   }
   await run(env, 'DELETE FROM updates WHERE ts < ?', now - 2 * DAY);
-  await run(env, 'DELETE FROM chat_log WHERE ts < ?', now - 30 * DAY);
 }
 
 export { mirror };

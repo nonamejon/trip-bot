@@ -9,6 +9,20 @@ if (!env.GEMINI_API_KEY) { console.error('Set GEMINI_API_KEY'); process.exit(1);
 const md = (iso) => (iso || '').slice(5); // compare month-day only, so the set keeps working next year
 const trip = (status, destination = 'Istanbul') => ({ code: 'T-0009', status, destination });
 
+// His calendar as the router sees it (every routing case gets it, as in real use once he has events).
+const day = (n) => new Date(Date.now() + 5 * 3600e3 + n * 86400e3).toISOString().slice(0, 10);
+const nextMonday = (() => { for (let n = 1; n < 9; n++) if (new Date(Date.parse(day(n))).getUTCDay() === 1) return day(n); })();
+const year = +day(0).slice(0, 4) + 1;
+const CAL = [
+  `#30 ${day(1)} 09:00 Tish shifokori`,
+  `#12 ${day(1)} 15:00 Investorlar bilan uchrashuv`,
+  `#15 ${day(2)} 10:00 Bank bilan qoʻngʻiroq`,
+  `#22 ${year}-06-05 to ${year}-06-10 Yaponiya`,
+  `#23 ${year}-08-10 to ${year}-08-15 Germaniya`,
+  `#21 ${year}-10-14 10:00 Kengash`,
+].join('\n');
+const ids = (r, ...want) => Array.isArray(r.ec_ids) && want.every((x) => r.ec_ids.includes(x)) && r.ec_ids.length === want.length;
+
 // [message, context, check(result) -> true | 'what was wrong']
 const ROUTE = [
   ['Istanbulga 12-15 noyabr, ertalabki reys', null, (r) => r.intent === 'trip'],
@@ -40,6 +54,24 @@ const ROUTE = [
   ['ertaga Bobur bilan Toshkentda tushlik, soat 13 da', null, (r) => r.intent === 'event'],
   ['kalendarimga kiritib qoʻy: iyunda 5-10 Yaponiya, avgustda 10-15 Germaniya, 14-oktabr kengash', null, (r) => r.intent === 'events_many'],
   ['запиши в календарь: 3 марта совет директоров, 12–18 мая Дубай, 1 сентября выставка', null, (r) => r.intent === 'events_many'],
+  ['14-oktabrdagi kengashni kalendardan oʻchirib tashla', null, (r) => r.intent === 'event_change' && r.ec_action === 'delete' && ids(r, 21)],
+  ['ertangi investorlar bilan uchrashuvni soat 16 ga koʻchir', null, (r) => r.intent === 'event_change' && r.ec_action === 'move' && ids(r, 12) && r.ev_time === '16:00'],
+  ['перенеси звонок с банком на понедельник', null, (r) => r.intent === 'event_change' && r.ec_action === 'move' && ids(r, 15) && r.ev_date === nextMonday],
+  ['ertangi uchrashuvni bekor qil', trip('booked'), (r) => r.intent === 'event_change' && r.ec_action === 'delete' && r.ec_ids?.includes(12) && !r.ec_ids.includes(21)],
+  ['Yaponiyani kalendardan olib tashla', null, (r) => r.intent === 'event_change' && r.ec_action === 'delete' && ids(r, 22)],
+  ['удали стоматолога из календаря', null, (r) => r.intent === 'event_change' && r.ec_action === 'delete' && ids(r, 30)],
+  ['Dilshod bilan tushlikni bekor qil', null, (r) => r.intent === 'event_change' && !(r.ec_ids || []).length],
+  ['majlisni bekor qil', null, (r) => r.intent === 'event_change' && r.ec_action === 'delete'],
+  ['bank bilan qoʻngʻiroqni boshqa vaqtga koʻchir', null, (r) => r.intent === 'event_change' && r.ec_action === 'move' && !r.ev_time && !r.ev_date],
+  ['Germaniyani 12-18 avgustga suring', null, (r) => r.intent === 'event_change' && r.ec_action === 'move' && ids(r, 23) && md(r.ev_date) === '08-12'],
+  ['investorlar bilan uchrashuv Hiltonda emas, ofisda boʻladi', null, (r) => r.intent === 'event_change' && r.ec_action === 'move' && ids(r, 12) && /ofis/i.test(r.ev_location || '') && !r.ev_time],
+  ['indinga soat 14 da bank bilan yana bir qoʻngʻiroq', null, (r) => r.intent === 'event' && r.ev_time === '14:00'],
+  // after several moves of the same call in a row, a plain statement is still a new event (it was once taken as another move)
+  ['juma kuni soat 14 da bank bilan qoʻngʻiroq', null, (r) => r.intent === 'event' && r.ev_time === '14:00',
+    'Azizbek: bank bilan qoʻngʻiroqni koʻchir\nBot: Bank bilan qoʻngʻiroqni qaysi kun yoki soatga koʻchirmoqchisiz?\nAzizbek: kelasi dushanba soat 9 ga\nBot: ✅ Koʻchirildi Bank bilan qoʻngʻiroq 🗓 dushanba, 09:00 Avval: juma, 12:30\nAzizbek: investorlar bilan uchrashuv 16 da emas, 17:30 da boʻladi\nBot: ✅ Koʻchirildi Investorlar bilan uchrashuv 🗓 17:30 Avval: 16:00'],
+  ['bank bilan qoʻngʻiroq indinga emas, juma kuni boʻladi', null, (r) => r.intent === 'event_change' && r.ec_action === 'move' && ids(r, 15)],
+  ['ertaga soat 11 da direktorlar yigʻilishi', null, (r) => r.intent === 'event' && r.ev_time === '11:00'],
+  ['dori eslatmasini oʻchir', null, (r) => r.intent === 'reminders_list'],
   ['har kuni ertalab 8 da dori ichishni eslatib tur', null, (r) => r.intent === 'reminder' && r.rm_repeat === 'daily' && r.rm_time === '08:00'],
   ['напомни через 20 минут позвонить маме', null, (r) => r.intent === 'reminder' && r.rm_repeat !== 'daily'],
   ['dushanba kuni soat 9 da hisobotni topshirishni eslat', null, (r) => r.intent === 'reminder' && r.rm_time === '09:00'],
@@ -88,7 +120,7 @@ async function run(kind, i, fn, check) {
   catch (e) { results.push({ kind, i, ok: false, ms: Date.now() - t, r: { error: e.message } }); }
 }
 const jobs = [
-  ...ROUTE.map(([m, ctx, c], i) => () => run('route', i, () => routeMessage(env, m, [], { lang: /[а-я]/i.test(m) ? 'ru' : 'uz', trip: ctx, pending: null, history: '' }), c)),
+  ...ROUTE.map(([m, ctx, c, hist], i) => () => run('route', i, () => routeMessage(env, m, [], { lang: /[а-я]/i.test(m) ? 'ru' : 'uz', trip: ctx, pending: null, history: hist || '', events: CAL }), c)),
   ...PARSE.map(([m, d, h, c], i) => () => run('parse', i, () => parseRequest(env, d, m, [], /[а-я]/i.test(m) ? 'ru' : 'uz', h).then((r) => {
     const f = { ...d }; for (const [k, v] of Object.entries(r)) if (v != null && v !== '') f[k] = v; return f;
   }), c)),

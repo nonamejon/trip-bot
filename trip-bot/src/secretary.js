@@ -28,11 +28,20 @@ export function secMenu(env, chat, L) {
 
 // ======================= calendar =======================
 
+// The year is shown only when it is not this year.
 function eventWhen(env, L, lang, e) {
   const iso = localISODate(env, e.start_at);
-  if (e.all_day && e.end_at > e.start_at) return `${dshort(iso, lang)} – ${dshort(localISODate(env, e.end_at), lang)}`;
-  if (e.all_day) return `${dayLabel(iso, lang)} · ${L.allDay}`;
-  return `${dayLabel(iso, lang)}, ${hmLocal(env, e.start_at)}${e.end_at ? '–' + hmLocal(env, e.end_at) : ''}`;
+  const yr = (d) => (d.slice(0, 4) !== localISODate(env).slice(0, 4) ? ` ${d.slice(0, 4)}` : '');
+  if (e.all_day && e.end_at > e.start_at) { const last = localISODate(env, e.end_at); return `${dshort(iso, lang)} – ${dshort(last, lang)}${yr(last)}`; }
+  if (e.all_day) return `${dayLabel(iso, lang)}${yr(iso)} · ${L.allDay}`;
+  return `${dayLabel(iso, lang)}${yr(iso)}, ${hmLocal(env, e.start_at)}${e.end_at ? '–' + hmLocal(env, e.end_at) : ''}`;
+}
+
+// Other timed events at the same time, as a warning line.
+async function conflictNote(env, uid, L, id, start, end) {
+  const rows = await all(env, 'SELECT * FROM cal_events WHERE owner_id = ? AND id <> ? AND all_day = 0 AND start_at < ? AND COALESCE(end_at, start_at + ?) > ?',
+    uid, id, end || start + HOUR, HOUR, start);
+  return rows.length ? '\n\n' + L.conflict(rows.map((x) => `${hmLocal(env, x.start_at)} ${esc(x.title)}`).join(', ')) : '';
 }
 
 // r: router fields (ev_title, ev_date, ev_time, ev_end_time, ev_location, ev_notes, ev_remind_min).
@@ -53,17 +62,105 @@ export async function addEvent(env, uid, chat, L, lang, r) {
   const id = res.meta.last_row_id;
   await logEvent(env, 'owner', 'cal_add', null, `#${id} ${title}`);
 
-  let conflict = '';
-  if (timed) {
-    const rows = await all(env, 'SELECT * FROM cal_events WHERE owner_id = ? AND id <> ? AND all_day = 0 AND start_at < ? AND COALESCE(end_at, start_at + ?) > ?',
-      uid, id, end || start + HOUR, HOUR, start);
-    if (rows.length) conflict = '\n\n' + L.conflict(rows.map((x) => `${hmLocal(env, x.start_at)} ${esc(x.title)}`).join(', '));
-  }
+  const conflict = timed ? await conflictNote(env, uid, L, id, start, end) : '';
   const e = { start_at: start, end_at: end, all_day: timed ? 0 : 1 };
   const soon = remindAt != null && remindAt <= Date.now() + MIN;
   await send(env, chat,
     `${L.eventAdded}\n<b>${esc(title)}</b>\n🗓 ${eventWhen(env, L, lang, e)}${r.ev_location ? `\n📍 ${esc(r.ev_location)}` : ''}${remindAt && !soon ? '\n' + L.remindBefore(before) : ''}${conflict}`,
     kb([[[L.btnDelete, `xd:${id}`], [L.btnIcs, `xi:${id}`]]]));
+  return true;
+}
+
+// ======================= cancel or move an event he names =======================
+
+// His coming events for the router, one per line "#id date time title": it says which one he means.
+export async function eventsForRouter(env, uid) {
+  const rows = await all(env, 'SELECT id, title, start_at, end_at, all_day FROM cal_events WHERE owner_id = ? AND COALESCE(end_at, start_at) >= ? ORDER BY start_at LIMIT 60', uid, Date.now() - DAY);
+  return rows.map((e) => {
+    const d = localISODate(env, e.start_at);
+    const when = !e.all_day ? `${d} ${hmLocal(env, e.start_at)}` : e.end_at > e.start_at ? `${d} to ${localISODate(env, e.end_at)}` : d;
+    return `#${e.id} ${when} ${short(String(e.title).replace(/\s+/g, ' '), 80)}`;
+  }).join('\n');
+}
+
+const eventLine = (env, L, lang, e) => `<b>${esc(e.title)}</b>\n🗓 ${eventWhen(env, L, lang, e)}${e.location ? `\n📍 ${esc(e.location)}` : ''}`;
+const eventBtn = (env, lang, e) => short(`${dshort(localISODate(env, e.start_at), lang)}${e.all_day ? '' : ' ' + hmLocal(env, e.start_at)} · ${e.title}`, 48);
+
+// r: router fields (ec_action, ec_ids, ec_date; for a move the new ev_date / ev_time / ev_end_* / ev_location).
+// One match: a delete is confirmed with one tap, a move is done at once (the message shows the old time).
+// Several: one button per event. Returns true when he has been answered; 'past' when the new time has passed and
+// 'when' when a move names nothing usable to change (the caller asks again).
+export async function changeEvent(env, uid, chat, L, lang, r) {
+  const move = r.ec_action === 'move';
+  // Only real dates, times and places count (Gemini can return "24:00", "2027-02-30" or a blank).
+  const to = {
+    date: isDate(r.ev_date) ? r.ev_date : null, time: isTime(r.ev_time) ? r.ev_time : null,
+    endDate: isDate(r.ev_end_date) ? r.ev_end_date : null, endTime: isTime(r.ev_end_time) ? r.ev_end_time : null,
+    location: String(r.ev_location || '').trim().slice(0, 200) || null,
+  };
+  if (move && !Object.values(to).some(Boolean)) return 'when';
+  const ids = [...new Set((Array.isArray(r.ec_ids) ? r.ec_ids : []).filter(Number.isInteger))].slice(0, 20);
+  let found = ids.length ? await all(env, `SELECT * FROM cal_events WHERE owner_id = ? AND id IN (${ids.map(() => '?').join(', ')}) ORDER BY start_at`, uid, ...ids) : [];
+  // Not in the list the router saw (far ahead): look at the day he named.
+  if (!found.length && isDate(r.ec_date)) {
+    const from = localToUtc(env, r.ec_date);
+    found = await all(env, 'SELECT * FROM cal_events WHERE owner_id = ? AND start_at < ? AND COALESCE(end_at, start_at) >= ? ORDER BY start_at LIMIT 8', uid, from + DAY, from);
+  }
+  if (!found.length) { await send(env, chat, L.eventNotFound, kb([[[L.btnToday, 'ag:t'], [L.btnWeek, 'ag:w'], [L.btnYear, 'ag:y']]])); return true; }
+  found = found.slice(0, 8);
+  if (found.length > 1) {
+    // The change waits in the events table (cal_change) while he picks which event it is for.
+    const stash = move ? (await run(env, 'INSERT INTO events (ts, actor, action, trip_id, detail) VALUES (?, ?, ?, ?, ?)', Date.now(), 'owner', 'cal_change', null, JSON.stringify({ uid, to }))).meta.last_row_id : 0;
+    await send(env, chat, move ? L.eventWhichMove : L.eventWhichDelete,
+      kb([...found.map((e) => [[(move ? '' : '🗑 ') + eventBtn(env, lang, e), move ? `xm:${e.id}:${stash}` : `xd:${e.id}`]]), [[L.btnKeep, 'xn']]]));
+    return true;
+  }
+  const e = found[0];
+  if (move) return moveEvent(env, uid, chat, L, lang, e, to);
+  await send(env, chat, `${L.eventDeleteAsk}\n\n${eventLine(env, L, lang, e)}`, kb([[[L.btnDelete, `xd:${e.id}`], [L.btnKeep, 'xn']]]));
+  return true;
+}
+
+// to: { date, time, endDate, endTime, location }, already checked (changeEvent). A new day keeps the time of day; a
+// new time keeps the day; the length and the heads-up stay as they were. A new end (the last day of a several-day
+// entry, or an end time) or a new place can come alone. Returns true, 'past' or 'when' (see changeEvent).
+async function moveEvent(env, uid, chat, L, lang, e, to) {
+  const wasTimed = !e.all_day, today = localISODate(env);
+  const startChanges = !!(to.date || to.time);
+  const date = to.date || localISODate(env, e.start_at);
+  const time = to.time || (wasTimed ? hmLocal(env, e.start_at) : null);
+  const timed = !!time;
+  const start = startChanges ? localToUtc(env, timed ? `${date}T${time}` : date) : e.start_at;
+  if (startChanges && (timed ? start < Date.now() - HOUR : date < today)) return 'past';
+  const len = e.end_at != null && e.end_at > e.start_at && wasTimed === timed ? e.end_at - e.start_at : null;
+  let end = len == null ? null : start + len, endChanges = false;
+  const newEnd = timed ? (to.endTime ? localToUtc(env, `${date}T${to.endTime}`) : null) : to.endDate ? localToUtc(env, to.endDate) : null;
+  if (newEnd != null && newEnd - start <= 92 * DAY && (timed ? newEnd > start : newEnd >= start)) {
+    if (!startChanges && (timed ? newEnd < Date.now() : to.endDate < today)) return 'past';
+    end = newEnd > start ? newEnd : null; // an all-day entry that now ends on its first day is a single day
+    endChanges = true;
+  }
+  const place = to.location || null;
+  const buttons = kb([[[L.btnDelete, `xd:${e.id}`], [L.btnIcs, `xi:${e.id}`]]]);
+  if (!startChanges && !endChanges) { // only the place changes: the time and the heads-up stay
+    if (!place) return 'when';
+    await run(env, 'UPDATE cal_events SET location = ? WHERE id = ? AND owner_id = ?', place, e.id, uid);
+    await logEvent(env, 'owner', 'cal_move', null, `#${e.id} ${e.title}: place -> ${place}`);
+    await send(env, chat, `${L.eventChanged}\n${eventLine(env, L, lang, { ...e, location: place })}${e.location ? `\n<i>${L.wasWhen('📍 ' + esc(e.location))}</i>` : ''}`, buttons);
+    return true;
+  }
+  if (startChanges) {
+    let lead = wasTimed && e.remind_at != null ? e.start_at - e.remind_at : 0;
+    if (lead < 5 * MIN) lead = DEFAULT_EVENT_REMIND_MIN * MIN;
+    const remindAt = !timed || start <= Date.now() ? null : Math.max(start - lead, Date.now());
+    await run(env, 'UPDATE cal_events SET start_at = ?, end_at = ?, all_day = ?, remind_at = ?, reminded = 0, location = COALESCE(?, location) WHERE id = ? AND owner_id = ?', start, end, timed ? 0 : 1, remindAt, place, e.id, uid);
+  } else { // only the end changes: the start and its heads-up stay
+    await run(env, 'UPDATE cal_events SET end_at = ?, location = COALESCE(?, location) WHERE id = ? AND owner_id = ?', end, place, e.id, uid);
+  }
+  await logEvent(env, 'owner', 'cal_move', null, `#${e.id} ${e.title}: ${fmtLocal(env, e.start_at)} -> ${fmtLocal(env, start)}`);
+  const now = { ...e, start_at: start, end_at: end, all_day: timed ? 0 : 1, location: place || e.location };
+  const conflict = timed ? await conflictNote(env, uid, L, e.id, start, end) : '';
+  await send(env, chat, `${startChanges ? L.eventMoved : L.eventChanged}\n${eventLine(env, L, lang, now)}\n<i>${L.wasWhen(eventWhen(env, L, lang, e))}</i>${conflict}`, buttons);
   return true;
 }
 
@@ -98,7 +195,8 @@ export async function importEvents(env, uid, chat, L, lang, text, media) {
     let j = i;
     while (!x.s && !x.to && items[j + 1] && !items[j + 1].s && !items[j + 1].to && items[j + 1].t === x.t && items[j + 1].d === addDaysISO(items[j].d, 1)) j++;
     const last = x.to || (j > i ? items[j].d : null);
-    const when = last ? `${dshort(x.d, lang)} – ${dshort(last, lang)}` : `${dayLabel(x.d, lang)}${x.s ? `, ${x.s}${x.e ? '–' + x.e : ''}` : ''}`;
+    const year = (last || x.d).slice(0, 4) !== today.slice(0, 4) ? ` ${(last || x.d).slice(0, 4)}` : '';
+    const when = last ? `${dshort(x.d, lang)} – ${dshort(last, lang)}${year}` : `${dayLabel(x.d, lang)}${year}${x.s ? `, ${x.s}${x.e ? '–' + x.e : ''}` : ''}`;
     lines.push(`• ${when}: ${esc(x.t || L.markedDay)}`);
     i = j;
   }
@@ -114,18 +212,23 @@ async function importConfirm(env, id, uid, chat, L, add) {
   // Claimed first: a double tap adds nothing twice.
   if (!(await claim(env, `UPDATE events SET action = ? WHERE id = ? AND action = 'cal_import_read'`, add ? 'cal_import_done' : 'cal_import_no', +id))) return false;
   if (!add) { await send(env, chat, L.nothingChanged); return true; }
-  let n = 0;
-  for (const x of data.items) {
+  // One read of what is already there and a few multi-row inserts, however long the list is (a Worker may make
+  // only a limited number of database calls per message).
+  const rows = data.items.map((x) => {
     const start = localToUtc(env, x.s ? `${x.d}T${x.s}` : x.d);
-    const title = x.t || L.markedDay;
-    if (await one(env, 'SELECT id FROM cal_events WHERE owner_id = ? AND start_at = ? AND title = ?', uid, start, title)) continue;
     // An all-day range keeps its last day in end_at (local midnight of that day).
     const end = x.e ? localToUtc(env, `${x.d}T${x.e}`) : x.to ? localToUtc(env, x.to) : null;
     const remindAt = x.s && start - DEFAULT_EVENT_REMIND_MIN * MIN > Date.now() ? start - DEFAULT_EVENT_REMIND_MIN * MIN : null;
-    await run(env, 'INSERT INTO cal_events (owner_id, title, start_at, end_at, all_day, location, notes, remind_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      uid, title, start, end, x.s ? 0 : 1, null, null, remindAt, Date.now());
-    n++;
+    return [uid, x.t || L.markedDay, start, end, x.s ? 0 : 1, null, null, remindAt, Date.now()];
+  });
+  const starts = rows.map((r) => r[2]);
+  const have = new Set(rows.length ? (await all(env, 'SELECT start_at, title FROM cal_events WHERE owner_id = ? AND start_at BETWEEN ? AND ?', uid, Math.min(...starts), Math.max(...starts))).map((e) => `${e.start_at}|${e.title}`) : []);
+  const fresh = rows.filter((r) => { const k = `${r[2]}|${r[1]}`; if (have.has(k)) return false; have.add(k); return true; });
+  for (let i = 0; i < fresh.length; i += 10) { // 9 values a row: 10 rows stay under the limit of 100 values a statement
+    const part = fresh.slice(i, i + 10);
+    await run(env, `INSERT INTO cal_events (owner_id, title, start_at, end_at, all_day, location, notes, remind_at, created_at) VALUES ${part.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`, ...part.flat());
   }
+  const n = fresh.length;
   await logEvent(env, 'owner', 'cal_import', null, `${n} of ${data.items.length}`);
   await send(env, chat, L.importDone(n), kb([[[L.btnYear, 'ag:y'], [L.btnCalLink, 'cl']]]));
   return true;
@@ -134,20 +237,26 @@ async function importConfirm(env, id, uid, chat, L, add) {
 // Everything planned between two local dates (inclusive): events, reminders, flights, trips. Returns { text, events } or null.
 export async function agenda(env, uid, L, lang, fromISO, toISO) {
   const from = dayStart(env, fromISO), to = dayStart(env, addDaysISO(toISO, 1));
-  const days = new Map(); // iso -> [[sortKey, line]]
-  const put = (iso, key, line) => { if (iso >= fromISO && iso <= toISO) { if (!days.has(iso)) days.set(iso, []); days.get(iso).push([key, line]); } };
+  const days = new Map(); // iso -> [[sortKey, line, lineInAYearView]]
+  const put = (iso, key, line, whole = null) => { if (iso >= fromISO && iso <= toISO) { if (!days.has(iso)) days.set(iso, []); days.get(iso).push([key, line, whole]); } };
+  // Over a long range (more than two weeks, up to a year) each line carries its own date, and repeats are listed once.
+  const long = (Date.parse(toISO) - Date.parse(fromISO)) / 864e5 > 14;
 
-  // An all-day range (a trip marked on his calendar) shows once, on its first day in the window.
-  const evs = await all(env, 'SELECT * FROM cal_events WHERE owner_id = ? AND start_at < ? AND (start_at >= ? OR (all_day = 1 AND end_at >= ?)) ORDER BY start_at', uid, to, from, from);
-  for (const e of evs) {
+  // An all-day range (a trip marked on his calendar) is one line, on its first day: not a line for every day of it
+  // (a range already under way shows only in a month or year view).
+  const found = await all(env, 'SELECT * FROM cal_events WHERE owner_id = ? AND start_at < ? AND (start_at >= ? OR (all_day = 1 AND end_at >= ?)) ORDER BY start_at', uid, to, from, from);
+  const evs = [];
+  for (const e of found) {
     const iso = localISODate(env, e.start_at);
-    if (e.all_day && e.end_at > e.start_at) put(iso < fromISO ? fromISO : iso, e.start_at - 1, `• ${dshort(iso, lang)} – ${dshort(localISODate(env, e.end_at), lang)}: ${esc(e.title)}`);
-    else if (e.all_day) put(iso, e.start_at - 1, `• ${L.allDay}: ${esc(e.title)}`);
+    if (e.all_day && e.end_at > e.start_at) {
+      if (iso < fromISO && !long) continue;
+      const line = `• ${dshort(iso, lang)} – ${dshort(localISODate(env, e.end_at), lang)}: ${esc(e.title)}`;
+      put(iso < fromISO ? fromISO : iso, e.start_at - 1, line, line);
+    } else if (e.all_day) put(iso, e.start_at - 1, `• ${L.allDay}: ${esc(e.title)}`, `• ${dshort(iso, lang)}: ${esc(e.title)}`);
     else put(iso, e.start_at, `• ${hmLocal(env, e.start_at)}${e.end_at ? '–' + hmLocal(env, e.end_at) : ''} ${esc(e.title)}${e.location ? ` · 📍 ${esc(e.location)}` : ''}`);
+    evs.push(e);
   }
   // Reminders in the range; a repeating one appears on every day it fires (a daily pill: each day of the week).
-  // Over a long range (more than two weeks, up to a year) a repeating reminder is listed once instead.
-  const long = (Date.parse(toISO) - Date.parse(fromISO)) / 864e5 > 14;
   const repeats = [];
   const rems = await all(env, 'SELECT * FROM user_reminders WHERE owner_id = ? AND done = 0 AND due_at < ? ORDER BY due_at', uid, to);
   for (const r of rems) {
@@ -175,7 +284,7 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
     for (const iso of [...days.keys()].sort()) {
       if (iso.slice(0, 7) !== month) { month = iso.slice(0, 7); out.push('', `<b>🗓 ${L.monthName(iso)}</b>`); }
       const name = iso === today ? `${L.today}, ` : iso === tomorrow ? `${L.tomorrow}, ` : '';
-      for (const [, line] of days.get(iso).sort((a, b) => a[0] - b[0])) out.push(`• ${name}${dshort(iso, lang)}: ${line.replace(/^• /, '')}`);
+      for (const [, line, whole] of days.get(iso).sort((a, b) => a[0] - b[0])) out.push(whole || `• ${name}${dshort(iso, lang)}: ${line.replace(/^• /, '')}`);
     }
     if (!days.size) out.push('', L.agendaEmpty);
     return { text: out.join('\n'), events: evs };
@@ -352,7 +461,20 @@ export async function handleSecCallback(env, { a, id, arg, uid, chat, L, lang, a
       await run(env, 'DELETE FROM cal_events WHERE id = ?', e.id);
       await logEvent(env, 'owner', 'cal_delete', null, `#${e.id} ${e.title}`);
       await answer(L.deleted);
-      await send(env, chat, `🗑 ${L.deleted} <s>${esc(e.title)}</s>`);
+      await dropKeyboard();
+      await send(env, chat, `🗑 ${L.deleted} <s>${esc(e.title)}</s> · ${eventWhen(env, L, lang, e)}`);
+      return true;
+    }
+    case 'xn': await answer(); await dropKeyboard(); return true; // "leave it"
+    case 'xm': { // which event to change, picked from several; arg = the events row holding the change (cal_change)
+      const e = await one(env, 'SELECT * FROM cal_events WHERE id = ? AND owner_id = ?', +id, uid);
+      const row = await one(env, `SELECT detail FROM events WHERE id = ? AND action = 'cal_change'`, +arg);
+      let st = null;
+      try { st = JSON.parse(row?.detail || 'null'); } catch { /* unreadable: treated as stale */ }
+      if (!e || !st || st.uid !== uid || !(await dropKeyboard())) { await answer(L.staleBtn); return true; }
+      await answer();
+      const res = await moveEvent(env, uid, chat, L, lang, e, st.to || {});
+      if (res !== true) await send(env, chat, res === 'past' ? L.movePast : L.moveWhen);
       return true;
     }
     case 'xi': {

@@ -85,10 +85,27 @@ export async function runSearch(env, job) {
     // invented; when there is nothing on Aviasales, he is told so with a live-search link.
     if (env.TRAVELPAYOUTS_TOKEN && /^[A-Z]{3}$/.test(t.fields.destination_iata || '')) {
       const { lang, L } = await strings(env, t.owner_id);
-      const fares = await fetchFares(env, t.fields);
-      const res = buildOptions(env, t.fields, fares, { L, lang, dshort });
-      await logEvent(env, 'bot', 'search_done', t.id, `${fares.length} fares, ${res.offers.length} options`);
+      // "Other options" or a new wish: flights he has not been shown yet. "Cheaper": also the days around his dates.
+      // When there is nothing else (or nothing cheaper), he is told so and sees what there is: never the same list
+      // again without a word.
+      const f = t.fields, W = { L, lang, dshort };
+      const again = payload.previous != null || payload.note != null;
+      const shown = again ? new Set(f.shown || []) : new Set();
+      const wantsCheaper = again && shown.size > 0 && f.shown_min != null && /arzon|дешев|дешёв|cheap/i.test(payload.note || '');
+      const fares = await fetchFares(env, f, { near: wantsCheaper });
+      let res = buildOptions(env, f, fares, W, { skip: shown, cheaperThan: wantsCheaper ? f.shown_min : null });
+      let lead = null;
+      if (wantsCheaper) {
+        const d = isDate(f.date_from) ? dshort(f.date_from, lang) : null;
+        if (res.cheaper) lead = L.cheaperNear(d, f.shown_min);
+        else if (res.offers.length) lead = L.noCheaperOthers(f.shown_min);
+        else { res = buildOptions(env, f, fares, W); lead = L.noCheaperSame(f.shown_min); }
+      } else if (shown.size && !res.offers.length) { res = buildOptions(env, f, fares, W); lead = L.noOtherFlights; }
+      await logEvent(env, 'bot', 'search_done', t.id, `${fares.length} fares, ${res.offers.length} options${lead ? ' (again)' : ''}`);
       if (!res.offers.length) return searchNotFound(env, t);
+      if (lead) res.note = [lead, res.cheaper ? null : res.note].filter(Boolean).join('\n');
+      f.shown = [...new Set([...shown, ...res.offers.map((o) => o.key)])].slice(-60);
+      f.shown_min = Math.min(...res.offers.map((o) => o.total_price), ...(again && f.shown_min != null ? [f.shown_min] : []));
       const r = res.offers[res.recommended];
       const wantsHotel = !t.fields.one_way && !/mehmonxona kerak emas|отель не нужен|no hotel/i.test(`${t.fields.hotel || ''} ${t.fields.notes || ''}`);
       let hotels = null;
