@@ -55,6 +55,11 @@ BRIEF_HOUR = "8"
 # Local time of the owner, minutes from UTC (Tashkent = 300).
 TZ_OFFSET_MIN = "300"
 
+# The look: rich messages (tables, buttons inside the message) are on; anyone can switch to plain text with /plain.
+# Pictures drawn by the bot (src/draw.js) are off: the maintainer found them too small to read without opening.
+RICH = "on"
+PICTURES = "off"
+
 # Secrets (set with `npx wrangler secret put NAME`, never put them here):
 # TELEGRAM_TOKEN, GEMINI_API_KEY, WEBHOOK_SECRET, PASSPORT_KEY
 

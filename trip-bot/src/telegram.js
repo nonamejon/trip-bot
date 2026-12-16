@@ -1,6 +1,7 @@
 // Thin Telegram Bot API client.
 
-import { isUser } from './util.js';
+import { isUser, plainLook, logEvent } from './util.js';
+import { fromText, buttons } from './rich.js';
 
 const api = (env, method) => `https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/${method}`;
 
@@ -34,15 +35,42 @@ export async function download(env, fileId) {
   return new Uint8Array(await r.arrayBuffer());
 }
 
+const plain = (html) => String(html ?? '').replace(/<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+async function logOut(env, chatId, text, labels) {
+  if (!env.DB || env.noChatLog || !isUser(env, chatId)) return;
+  await env.DB.prepare('INSERT INTO chat_log (owner_id, dir, text, ts) VALUES (?, ?, ?, ?)')
+    .bind(Number(chatId), 'out', (plain(text) + (labels.length ? `\n[buttons: ${labels.join(' | ')}]` : '')).slice(0, 2000), Date.now()).run().catch(() => {});
+}
+
+// A rich message (rich.js): headings, tables, buttons inside the message. `logText` is the same content as plain
+// text, for the chat log. `fallback` sends that plain version: it is used when rich messages are off (RICH = "off"),
+// when this person chose the plain look (/plain: an old Telegram app shows "not supported" for rich messages), and
+// whenever Telegram refuses the rich one, so nobody is left without an answer.
+export async function sendRich(env, chatId, html, logText, fallback, extra = {}) {
+  if (env.RICH === 'off' || !html || await plainLook(env, chatId)) return fallback();
+  let m;
+  try { m = await tg(env, 'sendRichMessage', { chat_id: chatId, rich_message: { html }, ...extra }); } catch (e) {
+    console.error('rich message', e);
+    await logEvent(env, 'bot', 'rich_failed', null, String(e?.message || e).slice(0, 300)).catch(() => {});
+    return fallback();
+  }
+  await logOut(env, chatId, logText, [...html.matchAll(/<tg-button type="callback_data"[^>]*>([^<]*)<\/tg-button>/g)].map((x) => plain(x[1])));
+  return m;
+}
+
 export async function send(env, chatId, text, extra = {}) {
+  // A message with buttons under it goes as a rich message with the buttons inside it.
+  if (extra.reply_markup?.inline_keyboard?.length && env.RICH !== 'off') {
+    const { reply_markup, ...rest } = extra;
+    return sendRich(env, chatId, fromText(text) + buttons(reply_markup), text, () => sendText(env, chatId, text, extra), rest);
+  }
+  return sendText(env, chatId, text, extra);
+}
+
+async function sendText(env, chatId, text, extra = {}) {
   const m = await tg(env, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
   // Keep the bot's side of each user's conversation (with its buttons) for context and debugging.
-  if (env.DB && !env.noChatLog && isUser(env, chatId)) {
-    const btns = (extra.reply_markup?.inline_keyboard || []).flat().map((b) => b.text);
-    const plain = String(text).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-    await env.DB.prepare('INSERT INTO chat_log (owner_id, dir, text, ts) VALUES (?, ?, ?, ?)')
-      .bind(Number(chatId), 'out', (plain + (btns.length ? `\n[buttons: ${btns.join(' | ')}]` : '')).slice(0, 2000), Date.now()).run().catch(() => {});
-  }
+  await logOut(env, chatId, text, (extra.reply_markup?.inline_keyboard || []).flat().map((b) => b.text));
   return m;
 }
 
@@ -72,8 +100,9 @@ export const replyKb = (rows) => ({ reply_markup: { keyboard: rows.map((r) => r.
 // Telegram allows 4096 characters per message. Split long text at line breaks; buttons go on the last part.
 export async function sendLong(env, chatId, text, extra = {}) {
   const parts = splitText(String(text), 3900);
+  if (parts.length === 1) return send(env, chatId, parts[0], extra);
   let last;
-  for (let i = 0; i < parts.length; i++) last = await send(env, chatId, parts[i], i === parts.length - 1 ? extra : {});
+  for (let i = 0; i < parts.length; i++) last = await (i === parts.length - 1 ? send : sendText)(env, chatId, parts[i], i === parts.length - 1 ? extra : {});
   return last;
 }
 

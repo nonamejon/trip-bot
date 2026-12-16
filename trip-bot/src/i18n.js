@@ -698,3 +698,10 @@ O.ru.pic = { hello: 'Здравствуйте!', sub: 'Ваш личный по�
 O.uz.hotelsShort = (dates) => `🏨 <b>Mehmonxonalar</b> · ${dates}:`; O.ru.hotelsShort = (dates) => `🏨 <b>Отели</b> · ${dates}:`;
 Object.assign(O.uz.pic, { current: 'Joriy safar', tripsSub: 'Reyslar, mehmonxonalar, bronlar', sec: 'Shaxsiy kotib', soon: 'Bugun va ertaga', morning: 'Xayrli tong!', trip: 'Safar' });
 Object.assign(O.ru.pic, { current: 'Текущая поездка', tripsSub: 'Рейсы, отели, брони', sec: 'Личный секретарь', soon: 'Сегодня и завтра', morning: 'Доброе утро!', trip: 'Поездка' });
+Object.assign(O.uz.pic, { intro: 'Men sizning shaxsiy yordamchingizman.', choose: 'Tanlash' });
+Object.assign(O.ru.pic, { intro: 'Я ваш личный помощник.', choose: 'Выбрать' });
+// /plain and /rich: the look of the messages (an old Telegram app cannot show the rich ones).
+O.uz.lookPlain = 'Yaxshi, endi xabarlarni oddiy koʻrinishda yuboraman. Yangi koʻrinishga qaytish uchun: /rich';
+O.uz.lookRich = 'Yaxshi, xabarlar yana yangi koʻrinishda boʻladi. Agar ular ochilmasa: /plain';
+O.ru.lookPlain = 'Хорошо, теперь буду присылать сообщения в простом виде. Вернуть новый вид: /rich';
+O.ru.lookRich = 'Хорошо, сообщения снова будут в новом виде. Если они не открываются: /plain';

@@ -39,6 +39,23 @@ export async function setLang(env, uid, lang) {
     uid, normLang(lang), Date.now());
 }
 // Strings for a person, Uzbek until they choose.
+// The plain look: someone whose Telegram app is too old for rich messages (it shows "not supported") types /plain.
+// The column is added on first use (the deploy token cannot change the database).
+let lookReady = false;
+export async function plainLook(env, uid) {
+  if (!env.DB) return false;
+  try { return (await one(env, 'SELECT look FROM prefs WHERE telegram_id = ?', uid))?.look === 'plain'; } catch (e) {
+    if (lookReady || !/no such column|no column named|has no column/i.test(String(e?.message))) return false;
+    lookReady = true;
+    await env.DB.prepare('ALTER TABLE prefs ADD COLUMN look TEXT').run().catch(() => {});
+    return false;
+  }
+}
+export async function setLook(env, uid, look) {
+  await plainLook(env, uid); // makes sure the column is there
+  await run(env, 'UPDATE prefs SET look = ? WHERE telegram_id = ?', look, uid);
+}
+
 export async function strings(env, uid) {
   const lang = (await getLang(env, uid)) || 'uz';
   return { lang, L: O[lang] };

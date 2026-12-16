@@ -7,7 +7,8 @@ import {
   MIN, HOUR, DAY, one, all, run, claim, sendOrRelease, logEvent, esc, fmtLocal, hmLocal, localToUtc, localISODate, tz,
   setMode, strings, dayStart, addDaysISO, dayLabel, dshort, getTrip, isUser, userIds,
 } from './util.js';
-import { send, sendLong, kb, tgUpload, whileTyping } from './telegram.js';
+import { send, sendRich, sendLong, kb, tgUpload, whileTyping } from './telegram.js';
+import * as R from './rich.js';
 import { translate, writeLetter, reviseLetter, readCalendar } from './gemini.js';
 import { eventIcs, feedIcs } from './files.js';
 import { reportError } from './flow.js';
@@ -28,8 +29,16 @@ export async function secMenu(env, uid, chat, L, lang) {
   ]);
   // The section opens with today and tomorrow as a card, the examples under it.
   const today = localISODate(env), a = L.pic ? await agenda(env, uid, L, lang, today, addDaysISO(today, 1)).catch(() => null) : null;
-  const pic = L.pic && agendaPicture(L, a, L.pic.sec, L.pic.soon);
-  return (pic && await sendPicture(env, chat, 'secretary', () => agendaSvg(pic), L.secHint, rows, `${L.secTitle}\n\n${L.secHint}`)) || send(env, chat, `${L.secTitle}\n\n${L.secHint}`, rows);
+  const pic = L.pic && agendaPicture(L, a, L.pic.sec, L.pic.soon), text = `${L.secTitle}\n\n${L.secHint}`;
+  const html = L.pic && R.h(3, L.secTitle) + (a?.days?.length ? daysRich(a.days, true) : R.p(`<i>${L.pic.soon}: ${L.agendaEmpty.toLowerCase()}</i>`)) + R.buttons(rows) + R.fromText(L.secHint);
+  return sendRich(env, chat, html, text, async () => (pic && await sendPicture(env, chat, 'secretary', () => agendaSvg(pic), L.secHint, rows, text)) || send(env, chat, text, rows));
+}
+
+// The days of a plan as rich blocks: the day as a small heading, its lines as a table (time, what, where).
+const ICON = { reminder: '⏰ ', flight: '✈️ ' };
+function daysRich(days, labels) {
+  return days.filter((d) => d.items.length).map((d) => (labels ? R.h(4, esc(d.label)) : '')
+    + R.table(d.items.map((it) => [`<b>${esc(it.time || '•')}</b>`, `${ICON[it.kind] || ''}${esc(it.title)}${it.note ? `<br><i>${esc(it.note)}</i>` : ''}`]))).join('');
 }
 
 // What the plan picture shows: the days with their lines. Null when a title is in letters the font lacks.
@@ -295,19 +304,23 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
     if (out && back >= fromISO && out <= toISO) marks.push({ from: out, to: back, title: `${f.origin || L.origin} → ${f.destination || '?'}`, when: back !== out ? `${dshort(out, lang)} – ${dshort(back, lang)}` : dshort(out, lang) });
     if (isDate(f.date_to) && !f.one_way) put(f.date_to, dayStart(env, f.date_to) - 1, `• 🛬 ${L.back}: ${esc(f.destination || '?')} → ${esc(f.origin || L.origin)} (${t.code})`, null, { time: '', title: `${L.back}: ${f.destination || '?'} → ${f.origin || L.origin}`, note: t.code, kind: 'flight' });
   }
-  if (!days.size && !repeats.length) return long ? { text: null, events: [], marks } : null;
+  if (!days.size && !repeats.length) return long ? { text: null, events: [], marks, months: [], repeats: [] } : null;
   const today = localISODate(env), tomorrow = addDaysISO(today, 1);
   if (long) { // one message: the repeating reminders, then each month with its days
     const out = [`<b>📅 ${dshort(fromISO, lang)} ${fromISO.slice(0, 4)} – ${dshort(toISO, lang)} ${toISO.slice(0, 4)}</b>`];
+    const months = []; // the same, by month, for the rich message: { name, rows: [[date, what]] }
     if (repeats.length) out.push('', `<b>${L.repeatsTitle}</b>`, ...repeats);
     let month = '';
     for (const iso of [...days.keys()].sort()) {
-      if (iso.slice(0, 7) !== month) { month = iso.slice(0, 7); out.push('', `<b>🗓 ${L.monthName(iso)}</b>`); }
+      if (iso.slice(0, 7) !== month) { month = iso.slice(0, 7); out.push('', `<b>🗓 ${L.monthName(iso)}</b>`); months.push({ name: L.monthName(iso), rows: [] }); }
       const name = iso === today ? `${L.today}, ` : iso === tomorrow ? `${L.tomorrow}, ` : '';
-      for (const [, line, whole] of days.get(iso).sort((a, b) => a[0] - b[0])) out.push(whole || `• ${name}${dshort(iso, lang)}: ${line.replace(/^• /, '')}`);
+      for (const [, line, whole] of days.get(iso).sort((a, b) => a[0] - b[0])) {
+        const full = whole || `• ${name}${dshort(iso, lang)}: ${line.replace(/^• /, '')}`, cut = full.indexOf(': ');
+        out.push(full); months.at(-1).rows.push([`<b>${full.slice(2, cut)}</b>`, full.slice(cut + 2)]);
+      }
     }
     if (!days.size) out.push('', L.agendaEmpty);
-    return { text: out.join('\n'), events: evs, marks };
+    return { text: out.join('\n'), events: evs, marks, months, repeats, title: out[0].replace(/<\/?b>/g, '') };
   }
   const blocks = [...days.keys()].sort().map((iso) => {
     const name = iso === today ? `${L.today}, ` : iso === tomorrow ? `${L.tomorrow}, ` : '';
@@ -323,25 +336,34 @@ export async function showAgenda(env, uid, chat, L, lang, fromISO, toISO) {
   if (a) for (const e of a.events.slice(0, 6)) rows.push([[`🗑 ${e.all_day ? '' : hmLocal(env, e.start_at) + ' '}${short(e.title, 28)}`, `xd:${e.id}`]]);
   const range = fromISO === toISO ? dayLabel(fromISO, lang) : `${dayLabel(fromISO, lang)} – ${dayLabel(toISO, lang)}`;
   const text = a?.text || `<b>📅 ${range}</b>\n${L.agendaEmpty}`;
-  // More than two weeks: the months as a picture with the marked days coloured, the list under it (or after it, if long).
-  if (a?.marks && L.pic && (Date.parse(toISO) - Date.parse(fromISO)) / 864e5 > 14) {
-    const months = [];
-    for (let y = +fromISO.slice(0, 4), m = +fromISO.slice(5, 7); months.length < 12 && `${y}-${String(m).padStart(2, '0')}` <= toISO.slice(0, 7); m === 12 ? (y++, m = 1) : m++) {
-      const name = L.monthName(`${y}-${String(m).padStart(2, '0')}`);
-      months.push({ y, m, name: m === 1 || !months.length ? name : name.replace(/ \d{4}$/, '') });
+  const long = (Date.parse(toISO) - Date.parse(fromISO)) / 864e5 > 14;
+  const dayTitle = fromISO === toISO ? `${fromISO === localISODate(env) ? `${L.today}, ` : ''}${dayLabel(fromISO, lang)}` : `${dshort(fromISO, lang)} – ${dshort(toISO, lang)}`;
+  // Rich: a year is one fold-out section per month; a day or a week is a table per day. Buttons inside the message.
+  const html = !L.pic ? '' : long
+    ? R.h(3, a?.title || `📅 ${esc(range)}`) + (a?.repeats?.length ? R.h(4, L.repeatsTitle) + R.list(a.repeats.map((x) => x.replace(/^• /, ''))) : '')
+      + (a?.months?.length ? a.months.map((mo, i) => R.details(`🗓 <b>${mo.name}</b>`, R.table(mo.rows), i < 3)).join('') : R.p(L.agendaEmpty)) + R.buttons(kb(rows))
+    : R.h(3, `📅 ${esc(dayTitle)}`) + (a?.days?.length ? daysRich(a.days, fromISO !== toISO) : R.p(L.agendaEmpty)) + R.buttons(kb(rows));
+  return sendRich(env, chat, html, text, async () => {
+    // More than two weeks: the months as a picture with the marked days coloured, the list under it (or after it, if long).
+    if (a?.marks && L.pic && long) {
+      const months = [];
+      for (let y = +fromISO.slice(0, 4), m = +fromISO.slice(5, 7); months.length < 12 && `${y}-${String(m).padStart(2, '0')}` <= toISO.slice(0, 7); m === 12 ? (y++, m = 1) : m++) {
+        const name = L.monthName(`${y}-${String(m).padStart(2, '0')}`);
+        months.push({ y, m, name: m === 1 || !months.length ? name : name.replace(/ \d{4}$/, '') });
+      }
+      const full = (mo) => L.monthName(`${mo.y}-${String(mo.m).padStart(2, '0')}`);
+      const pic = { title: months.length > 1 ? `${full(months[0])} – ${full(months.at(-1))}` : full(months[0]), months, marks: a.marks.filter((k) => k.to >= fromISO && k.from <= toISO), today: localISODate(env), more: L.pic.more };
+      const under = fitsCaption(text);
+      const m = await sendPicture(env, chat, 'calendar', () => yearSvg(pic), under ? text : '', under ? kb(rows) : {});
+      if (m && under) return m;
     }
-    const full = (mo) => L.monthName(`${mo.y}-${String(mo.m).padStart(2, '0')}`);
-    const pic = { title: months.length > 1 ? `${full(months[0])} – ${full(months.at(-1))}` : full(months[0]), months, marks: a.marks.filter((k) => k.to >= fromISO && k.from <= toISO), today: localISODate(env), more: L.pic.more };
-    const under = fitsCaption(text);
-    const m = await sendPicture(env, chat, 'calendar', () => yearSvg(pic), under ? text : '', under ? kb(rows) : {});
-    if (m && under) return m;
-  }
-  if (L.pic && (Date.parse(toISO) - Date.parse(fromISO)) / 864e5 <= 14) { // a day or a week: the plan as a card
-    const pic = agendaPicture(L, a, fromISO === toISO ? `${fromISO === localISODate(env) ? `${L.today}, ` : ''}${dayLabel(fromISO, lang)}` : `${dshort(fromISO, lang)} – ${dshort(toISO, lang)}`);
-    const m = pic && await sendPicture(env, chat, 'plan', () => agendaSvg(pic), '', kb(rows), text);
-    if (m) return m;
-  }
-  return sendLong(env, chat, text, kb(rows));
+    if (L.pic && !long) { // a day or a week: the plan as a card
+      const pic = agendaPicture(L, a, dayTitle);
+      const m = pic && await sendPicture(env, chat, 'plan', () => agendaSvg(pic), '', kb(rows), text);
+      if (m) return m;
+    }
+    return sendLong(env, chat, text, kb(rows));
+  });
 }
 
 // ======================= reminders =======================
@@ -606,8 +628,9 @@ async function morningBriefFor(env, uid) {
   const { lang, L } = await strings(env, uid);
   const a = await agenda(env, uid, L, lang, today, today);
   if (a) {
-    const pic = L.pic && agendaPicture(L, a, L.pic.morning, dayLabel(today, lang));
-    if (!(pic && await sendPicture(env, uid, 'brief', () => agendaSvg(pic), L.briefTitle, {}, `${L.briefTitle}\n\n${a.text}`))) await sendLong(env, uid, `${L.briefTitle}\n\n${a.text}`);
+    const pic = L.pic && agendaPicture(L, a, L.pic.morning, dayLabel(today, lang)), text = `${L.briefTitle}\n\n${a.text}`;
+    await sendRich(env, uid, L.pic && R.h(3, `☀️ ${L.pic.morning}`) + R.p(esc(dayLabel(today, lang))) + daysRich(a.days, false), text,
+      async () => (pic && await sendPicture(env, uid, 'brief', () => agendaSvg(pic), L.briefTitle, {}, text)) || sendLong(env, uid, text));
     await logEvent(env, 'cron', 'morning_brief');
   }
 }

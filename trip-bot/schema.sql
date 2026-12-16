@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS prefs (
   mode_arg    TEXT,
   mode_at     INTEGER,                            -- modes expire after a while
   brief_date  TEXT,                               -- last local date the morning brief was sent
-  cal_ver     INTEGER                             -- calendar link version; "new link" raises it
+  cal_ver     INTEGER,                            -- calendar link version; "new link" raises it
+  look        TEXT                                -- 'plain': no rich messages for this person (old Telegram app)
 );
 
 -- The conversation with the owner (both directions), kept 30 days: context for Gemini and for debugging

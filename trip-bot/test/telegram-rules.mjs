@@ -15,7 +15,38 @@ function checkHtml(text) {
   if (/&(?!(lt|gt|amp|quot|#\d+);)/.test(rest)) return 'unescaped &';
   return null;
 }
+// A rich message (sendRichMessage, HTML style): only the tags Telegram lists, properly nested, text escaped,
+// every button with a label and 1-64 bytes of data or a link.
+const RICH_TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 'ins', 's', 'strike', 'del', 'code', 'mark', 'sub', 'sup', 'a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'pre', 'footer', 'ul', 'ol', 'li',
+  'blockquote', 'aside', 'cite', 'table', 'caption', 'tr', 'th', 'td', 'details', 'summary', 'tg-button', 'tg-button-row', 'tg-spoiler', 'tg-time']);
+const RICH_VOID = new Set(['br', 'hr', 'input']);
+export function checkRich(html) {
+  if (!html || !String(html).trim()) return 'rich message is empty';
+  const stack = [];
+  for (const m of html.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[a-zA-Z-]+(?:="[^"<>]*")?)*)\s*(\/?)>/g)) {
+    const [, close, name, attrs] = m;
+    if (RICH_VOID.has(name)) continue;
+    if (!RICH_TAGS.has(name)) return `rich: tag <${name}> is not supported`;
+    if (close) { if (stack.pop() !== name) return `rich: </${name}> does not close the open tag`; continue; }
+    stack.push(name);
+    if (name === 'tg-button') {
+      const type = /type="([^"]*)"/.exec(attrs)?.[1], data = /data="([^"]*)"/.exec(attrs)?.[1], url = /url="([^"]*)"/.exec(attrs)?.[1];
+      if (type === 'callback_data' && (!data || Buffer.byteLength(data.replace(/&amp;/g, '&')) > 64)) return 'rich: BUTTON_DATA_INVALID ' + data;
+      if (type === 'url' && !/^https?:\/\/[^\s]+$/.test(url || '')) return 'rich: BUTTON_URL_INVALID ' + url;
+      if (!['callback_data', 'url'].includes(type)) return 'rich: button type ' + type;
+      const style = /style="([^"]*)"/.exec(attrs)?.[1];
+      if (style && !['danger', 'success', 'primary', 'link'].includes(style)) return 'rich: BUTTON_STYLE_INVALID ' + style;
+    }
+  }
+  if (stack.length) return `rich: <${stack.at(-1)}> is not closed`;
+  if (/<tg-button[^>]*>\s*<\/tg-button>/.test(html)) return 'rich: button text is empty';
+  const rest = html.replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[a-zA-Z-]+(?:="[^"<>]*")?)*\s*\/?>/g, '');
+  if (/[<>]/.test(rest)) return 'rich: unescaped < or >';
+  if (/&(?!(lt|gt|amp|quot|apos|nbsp|hellip|mdash|ndash|lsquo|rsquo|ldquo|rdquo|#\d+);)/.test(html)) return 'rich: unescaped &';
+  return null;
+}
 export function checkTelegram(method, p) {
+  if (method === 'sendRichMessage') { const e = checkRich(p.rich_message?.html); if (e) return e; }
   if (method === 'sendMessage') {
     if (!p.text) return 'message text is empty';
     if (p.parse_mode === 'HTML') { const e = checkHtml(p.text); if (e) return e; }

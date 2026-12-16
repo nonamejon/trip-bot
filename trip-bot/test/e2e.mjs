@@ -48,6 +48,7 @@ const env = {
   TRAVELPAYOUTS_TOKEN: process.env.TRAVELPAYOUTS_TOKEN || 'stub', TRAVELPAYOUTS_MARKER: '800005',
   PASSPORT_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
   toPng: nodePng, // the same drawing library as the Worker
+  PICTURES: process.env.PICTURES || 'off', RICH: process.env.RICH || 'on', // as live
 };
 
 // ---------- fares shaped like the real API's (used when there is no token here) ----------
@@ -111,7 +112,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (problem) { tgErrors.push(`rules: ${method}: ${problem}`); rec.problem = problem; }
   // Real Telegram for everything that carries content. Bottom keyboards and menus are left out (they would change the maintainer's own chat).
   const toMaintainer = !form && typeof p.reply_markup === 'object' && p.reply_markup?.keyboard;
-  if (REAL_TG && (method === 'sendMessage' || form)) {
+  if (REAL_TG && (method === 'sendMessage' || method === 'sendRichMessage' || form)) {
     const j = await realSend(method, () => {
       if (form) {
         const fd = new FormData();
@@ -132,7 +133,7 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (problem) return new Response(JSON.stringify({ ok: false, description: 'Bad Request: ' + problem }));
   let result = true;
-  if (method === 'sendMessage') result = { message_id: ++msgId, chat: { id: p.chat_id } };
+  if (method === 'sendMessage' || method === 'sendRichMessage') result = { message_id: ++msgId, chat: { id: p.chat_id } };
   if (/^send(Document|Photo|Voice|Audio|Video)/.test(method) || method === 'copyMessage') result = { message_id: ++msgId, document: { file_id: 'FILE_' + msgId } };
   if (method === 'getFile') result = { file_path: encodeURIComponent(p.file_id) };
   if (method === 'getMe') result = { username: 'trip_t_est_bot' };
@@ -159,10 +160,11 @@ function record(label, ms, calls, mine) {
     const rm = typeof s.p.reply_markup === 'string' ? JSON.parse(s.p.reply_markup) : s.p.reply_markup;
     const rows = (rm?.inline_keyboard || []).map((r) => `<div class="row">${r.map((b) => `<span class="btn${b.url ? ' url' : ''}${b.style ? ' ' + b.style : ''}" title="${escH(b.url || b.callback_data || '')}">${escH(b.text)}${b.url ? ' ↗' : ''}</span>`).join('')}</div>`).join('');
     const kbd = (rm?.keyboard || []).map((r) => r.map((b) => `<span class="kbd">${escH(b.text)}</span>`).join('')).join('');
-    const body = s.img ? `<img class="pic" src="data:image/png;base64,${s.img}">${s.p.caption ? '<div>' + String(s.p.caption).replace(/\n/g, '<br>') + '</div>' : ''}` : s.p.text != null ? String(s.p.text).replace(/\n/g, '<br>') : `<i>📎 ${escH(s.method)} ${escH(String(s.p.document || s.p.photo || s.p.from_chat_id || ''))}</i>${s.p.caption ? '<br>' + String(s.p.caption).replace(/\n/g, '<br>') : ''}`;
+    const rich = s.p.rich_message?.html?.replace(/<tg-button-row[^>]*>/g, '<div class="row">').replace(/<\/tg-button-row>/g, '</div>').replace(/<tg-button type="\w+"(?: style="(\w+)")?[^>]*?(url="[^"]*")?>/g, (m, st, u) => `<span class="btn in${st ? ' ' + st : ''}${u ? ' url' : ''}">`).replace(/<\/tg-button>/g, '</span>');
+    const body = rich ? `<div class="rich">${rich}</div>` : s.img ? `<img class="pic" src="data:image/png;base64,${s.img}">${s.p.caption ? '<div>' + String(s.p.caption).replace(/\n/g, '<br>') + '</div>' : ''}` : s.p.text != null ? String(s.p.text).replace(/\n/g, '<br>') : `<i>📎 ${escH(s.method)} ${escH(String(s.p.document || s.p.photo || s.p.from_chat_id || ''))}</i>${s.p.caption ? '<br>' + String(s.p.caption).replace(/\n/g, '<br>') : ''}`;
     const to = String(s.p.chat_id) === String(ME) ? '' : `<div class="to">to ${escH(s.p.chat_id)}</div>`;
     const bad = s.problem || (s.real && s.real !== 'accepted') ? `<div class="bad">${escH(s.problem || s.real)}</div>` : '';
-    html.push(`<div class="bot">${to}${body}${rows ? `<div class="kb">${rows}</div>` : ''}${kbd ? `<div class="kbds">${kbd}</div>` : ''}${bad}<div class="meta">${String(s.p.text || s.p.caption || '').length} chars${s.real ? ' · Telegram: ' + escH(s.real) : ''}</div></div>`);
+    html.push(`<div class="bot">${to}${body}${rows ? `<div class="kb">${rows}</div>` : ''}${kbd ? `<div class="kbds">${kbd}</div>` : ''}${bad}<div class="meta">${String(s.p.text || s.p.caption || s.p.rich_message?.html || '').length} chars${s.real ? ' · Telegram: ' + escH(s.real) : ''}</div></div>`);
   }
   shown = sent.length;
   console.log(`${(ms / 1000).toFixed(1).padStart(5)}s ${String(calls).padStart(2)}g ${String(n).padStart(2)}msg ${(mine != null && route ? route : '').padEnd(13)} ${label}`);
@@ -195,14 +197,17 @@ const trip = () => sqlite.prepare('SELECT * FROM trips ORDER BY id DESC LIMIT 1'
 const fields = () => JSON.parse(trip()?.fields || '{}');
 // Buttons of the newest message that has any with this prefix (among the last few messages).
 const lastButtons = (prefix) => {
-  const markup = (x) => (typeof x.p.reply_markup === 'string' ? JSON.parse(x.p.reply_markup) : x.p.reply_markup); // a photo's buttons arrive as text
-  for (const m of sent.filter((x) => (x.method === 'sendMessage' || x.method === 'sendPhoto') && markup(x)?.inline_keyboard).slice(-4).reverse()) {
+  // buttons under a message, under a photo (they arrive as text), or inside a rich message
+  const markup = (x) => (x.p.rich_message ? { inline_keyboard: [[...x.p.rich_message.html.matchAll(/<tg-button type="(?:callback_data|url)"[^>]*?(?:data|url)="([^"]*)"/g)].map((m) => ({ callback_data: m[1].replace(/&amp;/g, '&') }))] }
+    : typeof x.p.reply_markup === 'string' ? JSON.parse(x.p.reply_markup) : x.p.reply_markup);
+  for (const m of sent.filter((x) => isMsg(x) && markup(x)?.inline_keyboard?.flat().length).slice(-4).reverse()) {
     const hit = markup(m).inline_keyboard.flat().map((b) => b.callback_data || b.url).filter((d) => d && d.startsWith(prefix));
     if (hit.length) return hit;
   }
   return [];
 };
-const lastText = () => { const m = sent.filter((x) => x.method === 'sendMessage' || x.method === 'sendPhoto').at(-1)?.p; return m?.text || m?.caption || ''; };
+const isMsg = (x) => ['sendMessage', 'sendPhoto', 'sendRichMessage'].includes(x.method);
+const lastText = () => { const m = sent.filter(isMsg).at(-1)?.p; return m?.text || m?.caption || m?.rich_message?.html || ''; };
 const notes = [];
 const expect = (cond, what) => { notes.push(`${cond ? 'OK   ' : 'WRONG'} ${what}`); html.push(`<div class="${cond ? 'ok' : 'wrong'}">${cond ? '✓' : '✗ WRONG:'} ${escH(what)}</div>`); console.log(`      ${cond ? 'OK   ' : 'WRONG'} ${what}`); };
 const want = (name) => !only || only.split(',').includes(name);
@@ -289,7 +294,7 @@ if (want('secretary')) {
   await tap('ag:w', '📆 Hafta');
   await tap('rl', '⏰ Eslatmalar');
   await forward(21, '21 minutes later: the reminder is due');
-  expect(/onam/i.test(sent.filter((x) => x.method === 'sendMessage').at(-1)?.p.text || ''), 'the 20-minute reminder arrived');
+  expect(/onam/i.test(lastText()), 'the 20-minute reminder arrived');
   const rs = lastButtons('rs:')[0];
   if (rs) await tap(rs, 'snooze');
   // next morning: the brief, then the meeting heads-up
@@ -467,6 +472,7 @@ if (want('people')) {
 const css = `body{font:14px/1.38 -apple-system,Segoe UI,Roboto,sans-serif;background:#8ba6bf;margin:0;padding:10px;width:400px}
 h2{font-size:15px;background:#1f3a55;color:#fff;padding:6px 10px;border-radius:8px;margin:18px 0 8px}
 .me{background:#e1ffc7;margin:6px 0 6px 70px;padding:7px 10px;border-radius:12px 12px 2px 12px;white-space:pre-wrap;word-wrap:break-word}
+.rich h2{font-size:19px;margin:2px 0 6px}.rich h3{font-size:17px;margin:2px 0 6px}.rich h4{font-size:15px;margin:10px 0 4px}.rich p{margin:5px 0}.rich table{width:100%;border-collapse:collapse;margin:4px 0;font-size:13.5px}.rich td{padding:4px 2px;border-bottom:1px solid #e6ebf0;vertical-align:top}.rich ul{margin:4px 0;padding-left:20px}.rich footer{color:#8a96a3;font-size:12px;margin-top:6px}.rich mark{background:#dbeafe;border-radius:4px;padding:0 4px}.rich .row{display:flex;gap:6px;margin:6px 0}.rich .btn.in{flex:1;text-align:center}.rich details{margin:6px 0}.rich summary{cursor:pointer}
 .pic{display:block;width:calc(100% + 20px);margin:-7px -10px 6px;border-radius:12px 12px 0 0}
 .bot{background:#fff;margin:6px 40px 6px 0;padding:7px 10px;border-radius:12px 12px 12px 2px;word-wrap:break-word}
 .sys{text-align:center;color:#fff;font-size:12px;margin:8px 0;background:#5b7893;border-radius:10px;padding:2px 8px}

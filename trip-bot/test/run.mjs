@@ -31,7 +31,7 @@ class Stmt {
 }
 const env = {
   DB: { prepare: (s) => new Stmt(s) },
-  OWNER_ID: '111', ADMIN_ID: '222', AGENT_MODE: 'mock', SELF_CHECK: 'off', PICTURES: 'off', MOCK_MIRROR: 'true', MOCK_DELAY_MIN: '2',
+  OWNER_ID: '111', ADMIN_ID: '222', AGENT_MODE: 'mock', SELF_CHECK: 'off', PICTURES: 'off', RICH: 'off', MOCK_MIRROR: 'true', MOCK_DELAY_MIN: '2',
   GEMINI_MODEL: 'gemini-3.8-flash', AGENT_SLA_MIN: '240', NUDGE_MIN: '120', TZ_OFFSET_MIN: '300',
   TELEGRAM_TOKEN: 'TOKEN', GEMINI_API_KEY: 'KEY', WEBHOOK_SECRET: 'sec', PUBLIC_URL: 'https://bot.example', BRIEF_HOUR: '8',
   PASSPORT_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
@@ -45,7 +45,7 @@ let tgGone = false, lastGeminiText = '', faresDown = false, anyDateFares = false
 let dupOffers = false, ticketTz = false, parijReads = 0, parijBlind = false, ticketMisses = 0;
 let lastGeminiMime = null, lastParsePrompt = '', lastSearchPrompt = '', failSearch = 0, lastFaresQuery = null;
 let ticketDepart = '2026-11-12T09:15', ticketBack = '2026-11-15T21:05';
-let msgId = 100, offersRound = 0, failNextGemini = false;
+let msgId = 100, offersRound = 0, failNextGemini = false, richDown = false;
 const sent = [];
 const cleared = new Set();
 const geminiCalls = [];
@@ -179,6 +179,8 @@ globalThis.fetch = async (url, init = {}) => {
     if (method === 'getWebhookInfo') result = { url: 'https://bot.example/telegram', allowed_updates: hookUpdates };
     if (method === 'setWebhook') hookUpdates = p.allowed_updates;
     if (method === 'sendMessage') result = { message_id: ++msgId, chat: { id: p.chat_id }, text: p.text };
+    if (method === 'sendRichMessage' && richDown) return new Response(JSON.stringify({ ok: false, description: 'Bad Request: RICH_MESSAGE_INVALID' }));
+    if (method === 'sendRichMessage') result = { message_id: ++msgId, chat: { id: p.chat_id }, rich_message: { blocks: [] } };
     if (method === 'sendPhoto') result = { message_id: ++msgId, chat: { id: p.chat_id }, photo: [{ file_id: 'PHOTO_' + msgId }] };
     if (method === 'sendDocument') result = { message_id: ++msgId, document: { file_id: 'FILE_' + msgId } };
     if (method === 'getFile') result = { file_path: 'f/' + encodeURIComponent(p.file_id) };
@@ -902,6 +904,50 @@ assert(lastKb().includes(`bl:${sTrip}`) && !lastKb().includes('aw:'), 'card: boo
     assert(!pic() && lastText().includes('Shaxsiy kotib') && lastText().includes('<blockquote>'), 'drawing failed: the section opens as text');
     env.PICTURES = 'off'; delete env.toPng;
   }
+  { // rich messages: tables and buttons inside the message; plain text whenever they cannot be used
+    const richOf = () => sent.slice(n1).find((x) => x.method === 'sendRichMessage')?.p.rich_message.html, texts = () => sent.slice(n1).filter((x) => x.method === 'sendMessage');
+    let n1 = sent.length;
+    env.RICH = 'on';
+    await tap(`ov:${r.id}`); show('real fares: the options as a rich message');
+    let html = richOf();
+    assert(html && !texts().length && (html.match(/<h4>/g) || []).length === ro.length && (html.match(/<tg-button type="callback_data"[^>]*data="ch:/g) || []).length === ro.length && /style="primary" data="ch:[^"]+">★ Tanlash/.test(html),
+      'options: one block per option, each with its own choose button inside the message; the recommended one is blue');
+    assert(html.includes('<tg-button type="url" url="https://www.aviasales.uz/search/TAS1211IST15111?marker=12345">Aviasales</tg-button>') && /<details open><summary>🏨 <b>Mehmonxonalar<\/b>[\s\S]*class%3D5[\s\S]*<\/details>/.test(html) && html.includes(`data="ot:${r.id}"`) && html.includes('<footer>'),
+      'options: Aviasales and Booking.com as buttons of that option, the hotels in a fold-out section, where the prices come from in the footer');
+    assert(sqlite.prepare(`SELECT text FROM chat_log WHERE dir = 'out' ORDER BY id DESC`).get().text.includes('12-noyabr, 07:40'), 'the chat log keeps the options as plain text');
+    n1 = sent.length;
+    await say('🗂 Kotib'); show('secretary section as a rich message');
+    html = richOf();
+    assert(html && html.includes('<h3>') && html.includes('data="ag:t"') && html.includes('data="cl"') && html.includes('<blockquote>'), 'secretary section: a heading, the plan, the buttons inside the message, the examples');
+    n1 = sent.length;
+    await say('✈️ Safarlarim'); show('trips section as a rich message');
+    html = richOf();
+    assert(html && /<input type="checkbox" checked>/.test(html) && /<input type="checkbox"><b>/.test(html) && html.includes(`data="tv:${r.id}"`) && html.includes('<mark>'), 'trips section: the steps as a check list (done ones ticked, the current one bold), the status marked');
+    n1 = sent.length;
+    await say('/reminders');
+    assert(richOf()?.includes('<tg-button type="callback_data"') && !texts().length, 'any message with buttons carries them inside the message');
+    n1 = sent.length;
+    await say('/now');
+    assert(!richOf() && texts().length === 1, 'a message without buttons stays an ordinary message');
+    // a tap on a button that must not be used twice: the message is sent again without its callback buttons
+    n1 = sent.length;
+    await update({ callback_query: { id: 'cqr', from: owner, data: 'lg:uz', message: { message_id: 4242, chat: { id: 111 }, rich_message: { blocks: [{ type: 'paragraph', text: 'Tilni tanlang' }, { type: 'buttons', buttons: [{ text: 'Oʻzbekcha', callback_data: 'lg:uz' }] }, { type: 'buttons', buttons: [{ text: 'Sayt', url: 'https://example.com' }] }] } } } });
+    const ed = sent.slice(n1).find((x) => x.method === 'editMessageText')?.p;
+    assert(ed?.message_id === 4242 && ed.rich_message.blocks.length === 2 && ed.rich_message.blocks[1].buttons[0].url, 'used buttons are removed from a rich message (link buttons stay)');
+    // Telegram refuses a rich message: the same content goes as text with ordinary buttons
+    richDown = true; n1 = sent.length;
+    await tap(`ov:${r.id}`); show('rich refused: text instead');
+    assert(texts().length === 1 && texts()[0].p.text.includes('12-noyabr, 07:40') && texts()[0].p.reply_markup.inline_keyboard.length > 1 && sqlite.prepare(`SELECT COUNT(*) c FROM events WHERE action = 'rich_failed'`).get().c >= 1, 'rich message refused: the options arrive as text with buttons, and the refusal is logged');
+    richDown = false;
+    // /plain: someone on an old app
+    n1 = sent.length;
+    await say('/plain'); await tap(`ov:${r.id}`);
+    assert(!richOf() && texts().some((x) => x.p.text.includes('oddiy koʻrinishda')) && texts().at(-1).p.reply_markup?.inline_keyboard, '/plain: this person gets ordinary messages from then on');
+    n1 = sent.length;
+    await say('/rich'); await tap(`ov:${r.id}`);
+    assert(richOf(), '/rich: back to rich messages');
+    env.RICH = 'off';
+  }
   r = await realTrip('2026-11-12', null); show('real fares: no return date');
   assert(lastText().includes('12-noyabr – 13-noyabr') && lastText().includes('1 kecha koʻrsatildi') && lastText().includes('checkin=2026-11-12&amp;checkout=2026-11-13'), 'no return date: hotels and Booking.com for the arrival night, and it says so');
   r = await realTrip('2026-11-13', '2026-11-16'); show('real fares: nearest dates');
@@ -1235,6 +1281,11 @@ assert(alerts() === a0 + 1 && sent.at(-1).p.chat_id === '111', 'repeated glitche
 a0 = alerts();
 await reportError(env, new Error('TypeError: x is undefined'), 'update 1');
 assert(alerts() === a0 + 1, 'a real error alerts at once');
+
+a0 = alerts();
+await reportError(env, new Error('Gemini gemini-3.8-flash HTTP 402: {"error":{"message":"Your prepayment credits are depleted."}}'), 'routeMessage');
+await reportError(env, new Error('Gemini gemini-3.8-flash HTTP 402: {"error":{"message":"Your prepayment credits are depleted."}}'), 'routeMessage');
+assert(alerts() === a0 && sent.filter((x) => /Gemini credit has run out/.test(x.p.text || '')).length === 1, 'Gemini out of credit: one clear alert an hour, not one per message');
 
 // The daily self-check: live fares, the archive and Gemini. A failure alerts the maintainer, once.
 {
