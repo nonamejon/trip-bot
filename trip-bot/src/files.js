@@ -59,7 +59,8 @@ function calEvent(e, tzMs) {
   const base = { uid: `ev-${e.id}`, summary: e.title, description: e.notes || '', location: e.location || '' };
   if (e.all_day) {
     const iso = new Date(e.start_at + tzMs).toISOString().slice(0, 10);
-    return vevent({ ...base, dateFrom: iso });
+    const last = e.end_at > e.start_at ? new Date(e.end_at + tzMs).toISOString().slice(0, 10) : null; // a range: its last day
+    return vevent({ ...base, dateFrom: iso, dateTo: last });
   }
   return vevent({ ...base, start: e.start_at, end: e.end_at, alarmMin: e.remind_at ? Math.round((e.start_at - e.remind_at) / 60e3) : null });
 }

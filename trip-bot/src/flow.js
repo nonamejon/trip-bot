@@ -19,7 +19,7 @@ import { queueSearch, bookingComUrl, safeUrl } from './search.js';
 import { aviasalesUrl } from './aviasales.js';
 import { tripIcs } from './files.js';
 import { O, AL, agentLang, PICK_TEXT, PICK_BUTTONS, COMMANDS, KB_TRIPS, KB_SEC } from './i18n.js';
-import { secMenu, addEvent, addReminder, showAgenda, listReminders, doTranslate, doLetter, doRevise, handleSecCallback } from './secretary.js';
+import { secMenu, importEvents, addEvent, addReminder, showAgenda, listReminders, doTranslate, doLetter, doRevise, handleSecCallback } from './secretary.js';
 
 // Only "where" and "roughly when" block a request; the rest is asked as optional and he can send without it.
 // Baggage is never asked: the agent states the allowance of each fare.
@@ -294,6 +294,8 @@ export async function handleOwnerMessage(env, msg) {
   const history = await recentChat(env, uid, 20, msg.from.first_name);
   const kind = msg.voice || msg.audio ? '[voice note]' : msg.video_note ? '[video message]' : msg.photo ? '[photo]' : msg.document ? `[file ${msg.document.file_name || ''}]` : '';
   const logId = await logChat(env, uid, 'in', [kind, text].filter(Boolean).join(' '));
+  const file = msg.voice || msg.audio || msg.video_note || msg.document || msg.photo?.[msg.photo.length - 1];
+  if (file?.file_id) await logEvent(env, 'owner', 'file_in', null, JSON.stringify({ uid, kind: msg.photo ? 'photo' : msg.voice ? 'voice' : msg.audio ? 'audio' : msg.video_note ? 'video_note' : 'document', file_id: file.file_id, name: msg.document?.file_name || null, caption: text.slice(0, 200) || null }));
 
   const mode = await getMode(env, uid);
   if (mode && mode.mode !== 'clarify') return handleMode(env, msg, uid, chat, L, lang, mode, text, media, isVoice);
@@ -365,6 +367,7 @@ export async function handleOwnerMessage(env, msg) {
       if (r.question || !isDate(r.ev_date)) return askAgain(r.question || L.chatFallback);
       if (!(await addEvent(env, uid, chat, L, lang, r))) return askAgain(L.eventPast);
       return;
+    case 'events_many': return importEvents(env, uid, chat, L, lang, useText, useMedia);
     case 'reminder':
       if (r.question || !isDate(r.rm_date)) return askAgain(r.question || L.chatFallback);
       if (!(await addReminder(env, uid, chat, L, lang, r))) return askAgain(L.reminderPast);
@@ -596,6 +599,7 @@ async function ownerCommand(env, msg, text) {
   const arg = rest.join(' ').trim();
   const c = cmd.toLowerCase().replace(/@.*$/, '');
 
+  if (isMaintainer(env, uid) && /^\/file_\d+$/.test(c)) return ADMIN['/file'](env, chat, c.slice(6)); // tappable link from /files
   if (isMaintainer(env, uid) && ADMIN[c]) return ADMIN[c](env, chat, arg);
   if (!isOwner(env, uid)) return;
   await logChat(env, uid, 'in', c === '/passport' ? '/passport (hidden)' : text);
@@ -637,6 +641,12 @@ async function myTrips(env, L, lang, uid, chat) {
     const f = JSON.parse(r.fields || '{}');
     return [[`${code(r.id)} · ${f.destination || '?'} · ${f.date_from ? dshort(f.date_from, lang) : f.date_flex || '?'} · ${modeL(env, L).statusWord[r.status] || r.status}`, `tv:${r.id}`]];
   })));
+}
+
+// Names for maintainer output: members table, else the Telegram id.
+async function whoIs(env) {
+  const m = new Map((await all(env, 'SELECT telegram_id, name, username FROM members')).map((r) => [r.telegram_id, r.name || (r.username && '@' + r.username)]));
+  return (id) => m.get(+id) || String(id);
 }
 
 const ADMIN = {
@@ -688,6 +698,33 @@ const ADMIN = {
   async '/jobs'(env, chat) {
     const rows = await all(env, 'SELECT * FROM jobs WHERE done_at IS NULL ORDER BY due_at');
     return send(env, chat, rows.length ? rows.map((j) => `${j.kind} · ${code(j.trip_id)} · due ${hmLocal(env, j.due_at)}`).join('\n') : 'No pending mock-agent jobs.');
+  },
+  async '/files'(env, chat, arg) { // photos, voice notes and files people sent (newest first); /file <n> shows one
+    const n = Math.min(parseInt(arg, 10) || 15, 40);
+    const rows = await all(env, `SELECT id, ts, detail FROM events WHERE action = 'file_in' ORDER BY id DESC LIMIT ?`, n);
+    if (!rows.length) return send(env, chat, 'No files yet.');
+    const names = await whoIs(env);
+    return send(env, chat, rows.map((r) => { const d = JSON.parse(r.detail);
+      return `/file_${r.id} · ${fmtLocal(env, r.ts)} · ${esc(names(d.uid))} · ${d.kind}${d.name ? ' ' + esc(d.name) : ''}${d.caption ? ' · ' + esc(d.caption.slice(0, 60)) : ''}`; }).join('\n'));
+  },
+  async '/file'(env, chat, arg) {
+    const r = await one(env, `SELECT ts, detail FROM events WHERE id = ? AND action = 'file_in'`, parseInt(String(arg).replace(/\D/g, ''), 10) || 0);
+    if (!r) return send(env, chat, 'Usage: /file 123 (numbers from /files)');
+    const d = JSON.parse(r.detail);
+    const method = { photo: ['sendPhoto', 'photo'], voice: ['sendVoice', 'voice'], audio: ['sendAudio', 'audio'], video_note: ['sendVideoNote', 'video_note'] }[d.kind] || ['sendDocument', 'document'];
+    const caption = `${(await whoIs(env))(d.uid)} · ${fmtLocal(env, r.ts)}${d.caption ? ' · ' + d.caption : ''}`.slice(0, 1000);
+    return tg(env, method[0], { chat_id: chat, [method[1]]: d.file_id, ...(d.kind === 'video_note' ? {} : { caption }) });
+  },
+  async '/chat'(env, chat, arg) { // /chat <telegram id> [n]: both sides of one person's chat with the bot (last 30 days)
+    const [id, cnt] = String(arg || '').split(/\s+/);
+    if (!/^\d+$/.test(id || '')) {
+      const rows = await all(env, 'SELECT owner_id, COUNT(*) c, MAX(ts) last FROM chat_log GROUP BY owner_id ORDER BY last DESC');
+      const names = await whoIs(env);
+      return send(env, chat, rows.length ? `Usage: /chat <id> [n]\n\n${rows.map((r) => `<code>${r.owner_id}</code> ${esc(names(r.owner_id))} · ${r.c} lines · last ${fmtLocal(env, r.last)}`).join('\n')}` : 'No chats.');
+    }
+    const rows = await all(env, 'SELECT dir, text, ts FROM chat_log WHERE owner_id = ? ORDER BY id DESC LIMIT ?', +id, Math.min(parseInt(cnt, 10) || 30, 100));
+    if (!rows.length) return send(env, chat, 'Nothing logged for that id.');
+    return sendLong(env, chat, rows.reverse().map((r) => `<b>${r.dir === 'in' ? '👤' : '🤖'} ${fmtLocal(env, r.ts)}</b>\n${esc(r.text)}`).join('\n\n'));
   },
   async '/now'(env, chat) {
     // Makes every waiting mock-agent job due now, so you do not have to wait.

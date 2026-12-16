@@ -182,7 +182,7 @@ const nowLine = (env) => {
 const ROUTE_SCHEMA = {
   type: 'OBJECT',
   properties: {
-    intent: { type: 'STRING', enum: ['trip', 'trip_note', 'trip_docs', 'trip_status', 'trip_cancel', 'trip_finish', 'event', 'reminder', 'translate', 'letter', 'agenda', 'reminders_list', 'chat', 'off_topic'] },
+    intent: { type: 'STRING', enum: ['trip', 'trip_note', 'trip_docs', 'trip_status', 'trip_cancel', 'trip_finish', 'event', 'events_many', 'reminder', 'translate', 'letter', 'agenda', 'reminders_list', 'chat', 'off_topic'] },
     transcript: S(),
     question: S(),
     reply: S(),
@@ -219,6 +219,7 @@ Decide the intent:
 - trip_cancel: he wants to cancel a trip that has not happened yet ("bekor qil", "отмени поездку").
 - trip_finish: the trip has already happened or is under way and he wants no more reminders about it ("allaqachon uchib keldim", "bordim, endi eslatma", "я уже прилетел", "stop reminding me"). Never trip_cancel for this.
 - event: put a meeting/appointment/event into his calendar ("ertaga 15:00 da uchrashuv", "встреча в пятницу в 10").
+- events_many: several dates or events for his calendar at once: a photo, screenshot or file of a calendar with marked, circled or highlighted days, a schedule, timetable or plan, or a message listing several dates or meetings. Only one event: event. A calendar picture with no marked days and no request: chat.
 - reminder: remind him to do something at a time ("eslat", "напомни", "remind me"), once or repeating.
 - translate: translate text, a voice note, a photo or a document.
 - letter: write/draft a letter, email, official request, message or note for him.
@@ -238,6 +239,33 @@ Resolve relative dates and times from now, in Tashkent time.
 question: if an event or reminder has no date or time you can work out, one short question in ${L} asking only for that; else null.
 reply: for chat only, a short answer in ${L}: at most 3 sentences, no lists. Tone: he is a very senior executive; always warm, respectful and courteous, ${ctx.lang === 'ru' ? 'addressing him with "вы"' : 'addressing him with "siz"'}; never curt, sarcastic, preachy or lecturing; for facts that change (visa rules, prices) say to check the official source. Else null.`;
   return gemini(env, { prompt, media, schema: ROUTE_SCHEMA, thinking: 'low', timeoutMs: 25000 });
+}
+
+// ---------- 4b. A calendar picture, schedule or list -> the days to add ----------
+const CAL_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { date: S(false), end_date: S(), title: S(), time: S(), end_time: S() }, required: ['date'] } },
+    note: S(),
+  },
+  required: ['items'],
+};
+
+export function readCalendar(env, text, media, lang) {
+  const L = LANG_NAME[lang] || LANG_NAME.uz;
+  const prompt = `You read calendars for a senior executive in Tashkent. ${nowLine(env)}
+${media.length ? 'The attachment is a calendar, schedule, timetable or list he sent (a photo, screenshot or document).' : ''}
+His message: """${text || '(none, see attachment)'}"""
+
+List every day that is marked for him: circled, highlighted, coloured, ticked, crossed or written in on the calendar, or listed in the schedule or his message.
+- One item per marked day, or per marked range of days: a range (a trip 10-20 August, a holiday 1-5 May) is one item with date = its first day and end_date = its last day. A single day: end_date null.
+- date "YYYY-MM-DD". Take the year from the picture; if it shows none, the next such date from today.
+- title: what the day is, short, in ${L}, from the legend or colour key, the writing on the day, or his message ("Germaniya safari", "Taʼtil", "Kengash"). Null if nothing says what it is: never guess.
+- time and end_time "HH:MM" only if written; else null.
+- Never invent days. If you cannot see any marked days, return no items.
+- Include every marked day, holidays too. Unmarked printed holidays and weekends are not marked days.
+note: one short sentence in ${L} only when something is unclear (the year, what a colour means, a day you could not read); else null.`;
+  return gemini(env, { prompt, media, schema: CAL_SCHEMA, timeoutMs: 40000 });
 }
 
 // ---------- 5. Translation ----------

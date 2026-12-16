@@ -62,6 +62,8 @@ Admin commands (from `ADMIN_ID`):
 | `/trip T-0001` | Show one trip's full record |
 | `/log 30` | Show the last 30 entries of the audit log |
 | `/jobs` | Show the mock agent's pending replies |
+| `/files [n]` | Photos, voice notes and files people sent the bot (newest first); tap `/file_123` to see one |
+| `/chat [id] [n]` | Both sides of one person's chat with the bot (last 30 days); without an id, lists who has chatted |
 | `/now` | Make the mock agent's pending replies arrive within a minute |
 | `/fire T-0001` | Send that trip's pending reminders now |
 | `/setstatus T-0001 booked` | Fix a stuck trip by setting its status |

@@ -598,3 +598,25 @@ const MONTHS = {
 };
 O.uz.monthName = (iso) => `${MONTHS.uz[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
 O.ru.monthName = (iso) => `${MONTHS.ru[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
+
+// Many days at once: a calendar picture or schedule he sends (secretary.importEvents).
+Object.assign(O.uz, {
+  importFound: (n) => `🗓 <b>Quyidagi ${n} ta rejani oʻqidim:</b>`,
+  importPast: (n) => `(Oʻtib ketgan ${n} ta sana qoʻshilmaydi.)`,
+  importAsk: 'Ularni kalendaringizga qoʻshaymi?',
+  markedDay: '📌 Belgilangan kun',
+  btnImportAdd: (n) => `✅ Qoʻshish (${n})`, btnImportNo: '❌ Kerak emas',
+  importDone: (n) => (n ? `✅ <b>${n} ta reja kalendaringizga qoʻshildi.</b> Telefon kalendarida ham koʻrinadi, agar u ulangan boʻlsa.` : 'Bularning barchasi kalendaringizda allaqachon bor.'),
+  importNone: 'Kechirasiz, rasmda belgilangan kunlarni aniqlay olmadim. Iltimos, aniqroq rasm yuboring yoki kunlarni yozib bering, masalan: «12, 15 va 20-yanvar — safar».',
+  importAllPast: 'Rasmdagi belgilangan kunlarning barchasi oʻtib ketgan, shuning uchun hech narsa qoʻshmadim.',
+});
+Object.assign(O.ru, {
+  importFound: (n) => `🗓 <b>Я прочитал (${n}):</b>`,
+  importPast: (n) => `(Прошедшие дни, ${n}, не добавляю.)`,
+  importAsk: 'Добавить их в ваш календарь?',
+  markedDay: '📌 Отмеченный день',
+  btnImportAdd: (n) => `✅ Добавить (${n})`, btnImportNo: '❌ Не нужно',
+  importDone: (n) => (n ? `✅ <b>Добавил в календарь: ${n}.</b> Если календарь телефона подключён, они появятся и там.` : 'Всё это уже есть в вашем календаре.'),
+  importNone: 'Извините, не удалось разобрать отмеченные дни на изображении. Пожалуйста, пришлите более чёткое фото или напишите даты, например: «12, 15 и 20 января — поездка».',
+  importAllPast: 'Все отмеченные дни на изображении уже прошли, поэтому я ничего не добавил.',
+});

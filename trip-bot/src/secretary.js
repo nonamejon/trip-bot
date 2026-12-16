@@ -6,7 +6,7 @@ import {
   setMode, strings, dayStart, addDaysISO, dayLabel, dshort, getTrip, isUser, userIds,
 } from './util.js';
 import { send, sendLong, kb, tgUpload, whileTyping } from './telegram.js';
-import { translate, writeLetter, reviseLetter } from './gemini.js';
+import { translate, writeLetter, reviseLetter, readCalendar } from './gemini.js';
 import { eventIcs, feedIcs } from './files.js';
 import { reportError } from './flow.js';
 
@@ -30,6 +30,7 @@ export function secMenu(env, chat, L) {
 
 function eventWhen(env, L, lang, e) {
   const iso = localISODate(env, e.start_at);
+  if (e.all_day && e.end_at > e.start_at) return `${dshort(iso, lang)} – ${dshort(localISODate(env, e.end_at), lang)}`;
   if (e.all_day) return `${dayLabel(iso, lang)} · ${L.allDay}`;
   return `${dayLabel(iso, lang)}, ${hmLocal(env, e.start_at)}${e.end_at ? '–' + hmLocal(env, e.end_at) : ''}`;
 }
@@ -66,16 +67,82 @@ export async function addEvent(env, uid, chat, L, lang, r) {
   return true;
 }
 
+// ======================= many days at once (a calendar picture, a schedule) =======================
+
+// Reads the marked days, shows them and asks before adding. The list waits in the events table (cal_import_read).
+export async function importEvents(env, uid, chat, L, lang, text, media) {
+  let r;
+  try { r = await whileTyping(env, chat, () => readCalendar(env, text, media, lang)); }
+  catch (e) { await reportError(env, e, 'readCalendar'); return send(env, chat, L.readFail); }
+  const today = localISODate(env), seen = new Set();
+  const read = (r.items || []).filter((x) => isDate(x.date));
+  const items = read.filter((x) => (x.date >= today || (isDate(x.end_date) && x.end_date >= today && !x.time)) && x.date <= addDaysISO(today, 731))
+    .map((x) => {
+      const s = isTime(x.time) ? x.time : null;
+      const to = !s && isDate(x.end_date) && x.end_date > x.date && x.end_date <= addDaysISO(x.date, 92) ? x.end_date : null;
+      return { d: x.date, to, t: String(x.title || '').trim().slice(0, 80) || null, s, e: s && isTime(x.end_time) && x.end_time > s ? x.end_time : null };
+    })
+    .filter((x) => { const k = `${x.d}|${x.s}|${x.t}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => `${a.d}${a.s || ''}`.localeCompare(`${b.d}${b.s || ''}`))
+    .slice(0, 100);
+  const past = read.filter((x) => x.date < today && !(isDate(x.end_date) && x.end_date >= today && !x.time)).length;
+  const note = r.note ? `\n\n<i>${esc(r.note)}</i>` : '';
+  if (!items.length) return send(env, chat, (past ? L.importAllPast : L.importNone) + note);
+  const res = await run(env, 'INSERT INTO events (ts, actor, action, trip_id, detail) VALUES (?, ?, ?, ?, ?)',
+    Date.now(), 'owner', 'cal_import_read', null, JSON.stringify({ uid, items }));
+  const id = res.meta.last_row_id;
+  // Consecutive days with the same title and no time read as one line ("12–16-mart: Taʼtil").
+  const lines = [];
+  for (let i = 0; i < items.length; i++) {
+    const x = items[i];
+    let j = i;
+    while (!x.s && !x.to && items[j + 1] && !items[j + 1].s && !items[j + 1].to && items[j + 1].t === x.t && items[j + 1].d === addDaysISO(items[j].d, 1)) j++;
+    const last = x.to || (j > i ? items[j].d : null);
+    const when = last ? `${dshort(x.d, lang)} – ${dshort(last, lang)}` : `${dayLabel(x.d, lang)}${x.s ? `, ${x.s}${x.e ? '–' + x.e : ''}` : ''}`;
+    lines.push(`• ${when}: ${esc(x.t || L.markedDay)}`);
+    i = j;
+  }
+  const head = L.importFound(items.length) + (past ? `\n${L.importPast(past)}` : '');
+  return sendLong(env, chat, `${head}\n\n${lines.join('\n')}${note}\n\n${L.importAsk}`,
+    kb([[[L.btnImportAdd(items.length), `ci:${id}`], [L.btnImportNo, `cj:${id}`]]]));
+}
+
+async function importConfirm(env, id, uid, chat, L, add) {
+  const row = await one(env, `SELECT detail FROM events WHERE id = ? AND action = 'cal_import_read'`, +id);
+  const data = row && JSON.parse(row.detail || '{}');
+  if (!data || data.uid !== uid) return false;
+  // Claimed first: a double tap adds nothing twice.
+  if (!(await claim(env, `UPDATE events SET action = ? WHERE id = ? AND action = 'cal_import_read'`, add ? 'cal_import_done' : 'cal_import_no', +id))) return false;
+  if (!add) { await send(env, chat, L.nothingChanged); return true; }
+  let n = 0;
+  for (const x of data.items) {
+    const start = localToUtc(env, x.s ? `${x.d}T${x.s}` : x.d);
+    const title = x.t || L.markedDay;
+    if (await one(env, 'SELECT id FROM cal_events WHERE owner_id = ? AND start_at = ? AND title = ?', uid, start, title)) continue;
+    // An all-day range keeps its last day in end_at (local midnight of that day).
+    const end = x.e ? localToUtc(env, `${x.d}T${x.e}`) : x.to ? localToUtc(env, x.to) : null;
+    const remindAt = x.s && start - DEFAULT_EVENT_REMIND_MIN * MIN > Date.now() ? start - DEFAULT_EVENT_REMIND_MIN * MIN : null;
+    await run(env, 'INSERT INTO cal_events (owner_id, title, start_at, end_at, all_day, location, notes, remind_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      uid, title, start, end, x.s ? 0 : 1, null, null, remindAt, Date.now());
+    n++;
+  }
+  await logEvent(env, 'owner', 'cal_import', null, `${n} of ${data.items.length}`);
+  await send(env, chat, L.importDone(n), kb([[[L.btnYear, 'ag:y'], [L.btnCalLink, 'cl']]]));
+  return true;
+}
+
 // Everything planned between two local dates (inclusive): events, reminders, flights, trips. Returns { text, events } or null.
 export async function agenda(env, uid, L, lang, fromISO, toISO) {
   const from = dayStart(env, fromISO), to = dayStart(env, addDaysISO(toISO, 1));
   const days = new Map(); // iso -> [[sortKey, line]]
   const put = (iso, key, line) => { if (iso >= fromISO && iso <= toISO) { if (!days.has(iso)) days.set(iso, []); days.get(iso).push([key, line]); } };
 
-  const evs = await all(env, 'SELECT * FROM cal_events WHERE owner_id = ? AND start_at >= ? AND start_at < ? ORDER BY start_at', uid, from, to);
+  // An all-day range (a trip marked on his calendar) shows once, on its first day in the window.
+  const evs = await all(env, 'SELECT * FROM cal_events WHERE owner_id = ? AND start_at < ? AND (start_at >= ? OR (all_day = 1 AND end_at >= ?)) ORDER BY start_at', uid, to, from, from);
   for (const e of evs) {
     const iso = localISODate(env, e.start_at);
-    if (e.all_day) put(iso, e.start_at - 1, `• ${L.allDay}: ${esc(e.title)}`);
+    if (e.all_day && e.end_at > e.start_at) put(iso < fromISO ? fromISO : iso, e.start_at - 1, `• ${dshort(iso, lang)} – ${dshort(localISODate(env, e.end_at), lang)}: ${esc(e.title)}`);
+    else if (e.all_day) put(iso, e.start_at - 1, `• ${L.allDay}: ${esc(e.title)}`);
     else put(iso, e.start_at, `• ${hmLocal(env, e.start_at)}${e.end_at ? '–' + hmLocal(env, e.end_at) : ''} ${esc(e.title)}${e.location ? ` · 📍 ${esc(e.location)}` : ''}`);
   }
   // Reminders in the range; a repeating one appears on every day it fires (a daily pill: each day of the week).
@@ -254,6 +321,12 @@ export async function handleSecCallback(env, { a, id, arg, uid, chat, L, lang, a
       return true;
     }
     case 'rl': await answer(); await listReminders(env, uid, chat, L, lang); return true;
+    case 'ci': case 'cj': {
+      if (!(await dropKeyboard())) { await answer(L.staleBtn); return true; } // a second tap
+      await answer();
+      if (!(await importConfirm(env, id, uid, chat, L, a === 'ci'))) await send(env, chat, L.staleBtn);
+      return true;
+    }
     case 'sm':
       await answer();
       if (id === 'tr') await send(env, chat, L.translateChoose, kb([[['🇺🇿 UZ', 'tm:uz'], ['🇷🇺 RU', 'tm:ru'], ['🇬🇧 EN', 'tm:en']], [[L.btnAuto, 'tm:auto']]]));

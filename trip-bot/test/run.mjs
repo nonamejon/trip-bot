@@ -67,6 +67,16 @@ globalThis.fetch = async (url, init = {}) => {
       lastSearchPrompt = prompt;
       if (failSearch > 0) { failSearch--; return new Response('{"error":{"code":400,"message":"search failed"}}', { status: 400 }); }
       out = 'SEARCHRESULT 1) Uzbekistan Airways HY271 ... https://www.uzairways.com 2) Turkish TK363 ... 3) Centrum Air C6301 ...';
+    } else if (prompt.startsWith('You read calendars')) {
+      geminiCalls.push('readCalendar' + (hasMedia ? '+media' : ''));
+      out = { items: [
+        { date: localISO(40), end_date: localISO(50), title: 'Germaniya safari' },
+        { date: localISO(10), title: 'Kengash', time: '10:00', end_time: '12:00' },
+        { date: localISO(10), title: 'Kengash', time: '10:00', end_time: '12:00' }, // read twice
+        { date: localISO(20), title: null },
+        { date: localISO(-3), title: 'Oʻtgan' },
+        { date: '2027-02-30', title: 'not a date' },
+      ], note: null };
     } else if (prompt.startsWith('You route messages')) {
       geminiCalls.push('route' + (hasMedia ? '+audio' : ''));
       out = fakeRoute(prompt, hasMedia);
@@ -167,6 +177,7 @@ function fakeRoute(prompt, hasMedia) {
   const msg = (prompt.match(/His message: "{3}([\s\S]*?)"{3}/) || [])[1] || '';
   const m = msg.toLowerCase();
   const pending = (prompt.match(/you asked him a question about it: "{3}([\s\S]*?)"{3}/) || [])[1];
+  if (/yillik kalendar/.test(m)) return { intent: 'events_many' };
   if (hasMedia && /^(audio|video)/.test(lastGeminiMime)) return { intent: 'trip', transcript: 'Istanbulga 12-noyabr ertalab uchishim kerak, 3 kunga.' };
   if (pending && /juma/.test(pending)) return { intent: 'event', ev_title: 'Uchrashuv', ev_date: localISO(4), ev_time: '10:00' };
   if (/uchib keldim/.test(m)) return { intent: 'trip_finish' };
@@ -431,6 +442,30 @@ await say('Yana bir matn');
 assert(geminiCalls.at(-1) === 'translate' && mode() === 'translate', 'stays in translate mode');
 await say('✈️ Mening safarlarim');
 assert(mode() === null, 'section button leaves translate mode');
+
+// A photo of his year calendar with marked days: read, shown, added after he confirms (once).
+await say('/files'); // nothing logged except the translated photo
+const evBefore = sqlite.prepare('SELECT COUNT(*) c FROM cal_events').get().c;
+await update({ message: { message_id: ++msgId, from: owner, chat: { id: 111, type: 'private' }, caption: 'yillik kalendarim', photo: [{ file_id: 'CALPHOTO', file_size: 90000, width: 1200, height: 900 }] } });
+show('calendar photo');
+assert(geminiCalls.at(-1) === 'readCalendar+media', 'calendar photo read');
+assert(lastText().includes('Germaniya safari') && lastText().includes('Kengash') && lastText().includes('Belgilangan kun') && !lastText().includes('Oʻtgan') && lastText().includes('1 ta sana'), 'marked days listed, past one left out');
+assert((lastText().match(/Kengash/g) || []).length === 1, 'a day read twice is listed once');
+const ciBtn = lastKb().match(/ci:\d+/)?.[0];
+assert(ciBtn && lastKb().includes('(3)'), 'add button with the count');
+await tap(ciBtn); show('calendar added');
+assert(sqlite.prepare('SELECT COUNT(*) c FROM cal_events').get().c === evBefore + 3 && lastText().includes('3 ta reja'), 'three entries added');
+const trip = sqlite.prepare(`SELECT * FROM cal_events WHERE title = 'Germaniya safari'`).get();
+assert(trip.all_day === 1 && trip.end_at - trip.start_at === 10 * 86400e3, 'a marked trip is one all-day event over its days');
+await tap(ciBtn);
+assert(sqlite.prepare('SELECT COUNT(*) c FROM cal_events').get().c === evBefore + 3, 'second tap adds nothing');
+await tap('ag:y'); show('year with the trip');
+assert((lastText().match(/Germaniya safari/g) || []).length === 1, 'the trip shows once in the year view');
+await say('/files'); show('/files');
+const fileCmd = lastText().match(/\/file_\d+/g)?.[0];
+assert(fileCmd && lastText().includes('yillik kalendarim'), '/files lists the photo');
+await say(fileCmd);
+assert(sent.at(-1).method === 'sendPhoto' && sent.at(-1).p.photo === 'CALPHOTO', '/file sends the photo back to the maintainer');
 
 await tap('sm:lt'); await say('Germaniya elchixonasiga viza arizasini tezlashtirish haqida rasmiy xat'); show('letter');
 const letter1 = sqlite.prepare('SELECT * FROM letters ORDER BY id DESC').get();

@@ -38,6 +38,8 @@ const ROUTE = [
   ['встреча с инвесторами в пятницу в 10 утра', null, (r) => r.intent === 'event' && r.ev_time === '10:00'],
   ['juma kuni Bobur bilan uchrashuv bor', null, (r) => r.intent === 'event' && (!!r.question || !r.ev_time)],
   ['ertaga Bobur bilan Toshkentda tushlik, soat 13 da', null, (r) => r.intent === 'event'],
+  ['kalendarimga kiritib qoʻy: iyunda 5-10 Yaponiya, avgustda 10-15 Germaniya, 14-oktabr kengash', null, (r) => r.intent === 'events_many'],
+  ['запиши в календарь: 3 марта совет директоров, 12–18 мая Дубай, 1 сентября выставка', null, (r) => r.intent === 'events_many'],
   ['har kuni ertalab 8 da dori ichishni eslatib tur', null, (r) => r.intent === 'reminder' && r.rm_repeat === 'daily' && r.rm_time === '08:00'],
   ['напомни через 20 минут позвонить маме', null, (r) => r.intent === 'reminder' && r.rm_repeat !== 'daily'],
   ['dushanba kuni soat 9 da hisobotni topshirishni eslat', null, (r) => r.intent === 'reminder' && r.rm_time === '09:00'],
