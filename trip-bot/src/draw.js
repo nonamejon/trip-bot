@@ -6,7 +6,7 @@
 import { CHARS, WIDTHS } from './fontw.js';
 
 const W = 400; // drawing width; png.js scales it up
-const C = { bg: '#1c2733', card: '#243240', line: '#3b4b5d', text: '#ffffff', hint: '#93a1b0', blue: '#5aa7f0', amber: '#f1b45c', badge: '#34465a' };
+const C = { bg: '#1c2733', card: '#243240', line: '#3b4b5d', text: '#ffffff', hint: '#93a1b0', blue: '#5aa7f0', amber: '#f1b45c', green: '#4cc38a', badge: '#34465a' };
 const PALETTE = ['#e5484d', '#f5a524', '#30a46c', '#4c6ef5', '#9b5de5', '#12a594', '#e93d82', '#7c8ea3'];
 
 const INDEX = new Map([...CHARS].map((c, i) => [c, i]));
@@ -21,6 +21,21 @@ function fit(s, size, weight, max) {
   if (width(s, size, weight) <= max) return s;
   while (s.length > 1 && width(s + '…', size, weight) > max) s = s.slice(0, -1);
   return s.trimEnd() + '…';
+}
+// True when most of the text can be drawn (a title with one odd letter still reads; one in other letters does not).
+export const legible = (s) => { const t = String(s ?? '').replace(/\p{Extended_Pictographic}|\uFE0F|\u200D|\s/gu, ''); return clean(t).length >= t.length * 0.8; };
+// Break into at most `max` lines of a width; the last line is cut with "…".
+function wrap(s, size, weight, w, max = 2) {
+  const words = clean(s).split(' '), lines = [];
+  let cur = '';
+  for (let i = 0; i < words.length; i++) {
+    const next = cur ? cur + ' ' + words[i] : words[i];
+    if (width(next, size, weight) <= w || !cur) { cur = next; continue; }
+    if (lines.length === max - 1) { cur = fit(cur + ' ' + words.slice(i).join(' '), size, weight, w); break; }
+    lines.push(cur); cur = words[i];
+  }
+  lines.push(fit(cur, size, weight, w));
+  return lines;
 }
 const x = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const text = (px, py, s, { size = 14, weight = 400, fill = C.text, anchor = 'start' } = {}) =>
@@ -151,4 +166,101 @@ export function welcomeSvg(d) {
   const defs = '<defs><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0d2240"/><stop offset="1" stop-color="#1d4a7a"/></linearGradient>'
     + '<linearGradient id="gold" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f5c563"/><stop offset="1" stop-color="#ffe2a0"/></linearGradient></defs>';
   return svg(H, out.join(''), defs);
+}
+
+// ---------- one trip: the route, what is known about it, where it stands ----------
+// { heading, code, from, to, badge, badgeColor ('blue' | 'green' | 'amber' | 'hint'), rows: [[label, value, warn]],
+//   steps: [{ label, state: 'done' | 'now' | 'next' }] }
+export function tripSvg(d) {
+  const out = [], P = 16, CW = W - 2 * P, L = P + 14, R = W - P - 14;
+  if (d.heading) out.push(text(P + 2, 30, fit(d.heading, 13, 400, CW - 80), { size: 13, fill: C.hint }));
+  if (d.code) out.push(text(W - P - 2, 30, clean(d.code), { size: 13, fill: C.hint, anchor: 'end' }));
+  // the route: from ······✈······ to
+  const from = fit(d.from || '?', 22, 700, 150), to = d.to ? fit(d.to, 22, 700, 170) : '?', ry = 66;
+  out.push(text(P + 2, ry, from, { size: 22, weight: 700 }), text(W - P - 2, ry, to, { size: 22, weight: 700, anchor: 'end', fill: d.to ? C.text : C.amber }));
+  const x1 = P + 2 + width(from, 22, 700) + 12, x2 = W - P - 2 - width(to, 22, 700) - 12;
+  if (x2 - x1 > 34) out.push(`<path d="M${r1(x1)} ${ry - 8} H${r1(x2)}" stroke="${C.line}" stroke-width="2" stroke-linecap="round" stroke-dasharray="0.5 6"/>`,
+    `<rect x="${r1((x1 + x2) / 2 - 13)}" y="${ry - 18}" width="26" height="20" fill="${C.bg}"/>`, `<path d="${PLANE}" transform="translate(${r1((x1 + x2) / 2)} ${ry - 8}) scale(1.05)" fill="${C.blue}"/>`);
+  let y = ry + 14;
+  if (d.badge) {
+    const b = clean(d.badge), col = C[d.badgeColor] || C.blue, bw = width(b, 11.5, 600) + 18;
+    out.push(`<rect x="${P + 1}" y="${y}" width="${r1(bw)}" height="20" rx="10" fill="${col}" opacity="0.18"/>`, text(P + 1 + bw / 2, y + 14, b, { size: 11.5, weight: 600, fill: col, anchor: 'middle' }));
+    y += 32;
+  } else y += 4;
+  const rows = (d.rows || []).filter((r) => r && r[1] != null && r[1] !== '');
+  if (rows.length) {
+    const laid = rows.map(([label, value, warn]) => { const lab = fit(label, 12.5, 400, 130); return { lab, warn, lines: wrap(value, 13.5, 600, CW - 28 - width(lab, 12.5, 400) - 14, 3) }; });
+    const h = laid.reduce((a, r) => a + 13 + r.lines.length * 17, 0) + 8;
+    out.push(`<rect x="${P}" y="${y}" width="${CW}" height="${h}" rx="14" fill="${C.card}"/>`);
+    let ry2 = y + 4;
+    laid.forEach((r, i) => {
+      if (i) out.push(`<path d="M${L} ${r1(ry2)} H${R}" stroke="${C.line}" stroke-width="0.7" opacity="0.6"/>`);
+      out.push(text(L, ry2 + 20, r.lab, { size: 12.5, fill: C.hint }));
+      r.lines.forEach((ln, k) => out.push(text(R, ry2 + 20 + k * 17, ln, { size: 13.5, weight: 600, anchor: 'end', fill: r.warn ? C.amber : C.text })));
+      ry2 += 13 + r.lines.length * 17;
+    });
+    y += h + 12;
+  }
+  if (d.steps?.length) {
+    const h = d.steps.length * 26 + 14;
+    out.push(`<rect x="${P}" y="${y}" width="${CW}" height="${h}" rx="14" fill="${C.card}"/>`);
+    d.steps.forEach((st, i) => {
+      const cy = y + 20 + i * 26, cx = L + 8;
+      if (i < d.steps.length - 1) out.push(`<path d="M${cx} ${cy + 8} V${cy + 18}" stroke="${st.state === 'done' ? C.blue : C.line}" stroke-width="2"/>`);
+      if (st.state === 'done') out.push(`<circle cx="${cx}" cy="${cy}" r="8" fill="${C.blue}"/>`, `<path d="M${cx - 3.6} ${cy + 0.2} L${cx - 1} ${cy + 2.8} L${cx + 3.8} ${cy - 2.6}" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`);
+      else if (st.state === 'now') out.push(`<circle cx="${cx}" cy="${cy}" r="7" fill="none" stroke="${C.blue}" stroke-width="2"/>`, `<circle cx="${cx}" cy="${cy}" r="3" fill="${C.blue}"/>`);
+      else out.push(`<circle cx="${cx}" cy="${cy}" r="4" fill="${C.line}"/>`);
+      out.push(text(L + 28, cy + 4.5, fit(st.label, 13.5, st.state === 'now' ? 700 : 400, CW - 60), { size: 13.5, weight: st.state === 'now' ? 700 : 400, fill: st.state === 'next' ? C.hint : C.text }));
+    });
+    y += h + 12;
+  }
+  const H = y + 4;
+  return svg(H, `<rect width="${W}" height="${Math.ceil(H)}" fill="${C.bg}"/>` + out.join(''));
+}
+
+// ---------- the plan for a day or a few days ----------
+// { title, sub, days: [{ label, items: [{ time, title, note, kind: 'event' | 'reminder' | 'flight' }] }], empty, more: (n) => "" }
+export function agendaSvg(d) {
+  const out = [], P = 16, CW = W - 2 * P, L = P + 14, R = W - P - 14, KIND = { event: C.blue, reminder: C.amber, flight: C.green };
+  out.push(text(P + 2, 36, fit(d.title, 21, 700, CW - 34), { size: 21, weight: 700 }));
+  out.push(`<rect x="${W - P - 21}" y="19" width="19" height="18" rx="4" fill="none" stroke="${C.blue}" stroke-width="1.8"/><path d="M${W - P - 21} 25 H${W - P - 2} M${W - P - 16} 16.5 V21 M${W - P - 7} 16.5 V21" stroke="${C.blue}" stroke-width="1.8" stroke-linecap="round"/>`);
+  let y = 50, left = 14; // at most 14 lines in all
+  if (d.sub) { out.push(text(P + 2, 57, fit(d.sub, 13.5, 400, CW - 4), { size: 13.5, fill: C.hint })); y = 70; }
+  const days = (d.days || []).filter((g) => g.items?.length);
+  let hidden = 0;
+  for (const g of days) {
+    const items = g.items.slice(0, Math.max(0, left)); hidden += g.items.length - items.length; left -= items.length;
+    if (!items.length) continue;
+    if (g.label) { out.push(text(P + 2, y + 14, fit(g.label, 13, 600, CW), { size: 13, weight: 600, fill: C.blue })); y += 24; }
+    const hs = items.map((it) => (it.note ? 46 : 32)), h = hs.reduce((a, b) => a + b, 0) + 10;
+    out.push(`<rect x="${P}" y="${y}" width="${CW}" height="${h}" rx="14" fill="${C.card}"/>`);
+    let iy = y + 5;
+    items.forEach((it, i) => {
+      const time = clean(it.time || ''), tx = L + 58;
+      out.push(`<rect x="${L + 46}" y="${iy + 7}" width="3" height="${hs[i] - 14}" rx="1.5" fill="${KIND[it.kind] || C.blue}"/>`);
+      if (time) out.push(text(L + 38, iy + 21, time, { size: 13.5, weight: 700, anchor: 'end' }));
+      else out.push(`<circle cx="${L + 19}" cy="${iy + 16}" r="3" fill="${C.hint}"/>`);
+      out.push(text(tx, iy + 21, fit(it.title || '•', 14, 600, R - tx) || '•', { size: 14, weight: 600 }));
+      if (it.note) out.push(text(tx, iy + 38, fit(it.note, 12, 400, R - tx), { size: 12, fill: C.hint }));
+      iy += hs[i];
+    });
+    y += h + 12;
+  }
+  if (!days.length && d.empty) {
+    out.push(`<rect x="${P}" y="${y}" width="${CW}" height="52" rx="14" fill="${C.card}"/>`, text(W / 2, y + 31, fit(d.empty, 13.5, 400, CW - 28), { size: 13.5, fill: C.hint, anchor: 'middle' }));
+    y += 64;
+  }
+  if (hidden > 0 && d.more) { out.push(text(P + 2, y + 10, clean(d.more(hidden)), { size: 13, fill: C.hint })); y += 24; }
+  const H = y + 4;
+  return svg(H, `<rect width="${W}" height="${Math.ceil(H)}" fill="${C.bg}"/>` + out.join(''));
+}
+
+// ---------- a section header (My trips, when there is no trip to show) ----------
+export function bannerSvg(d) {
+  const H = 112;
+  const defs = '<defs><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0d2240"/><stop offset="1" stop-color="#1d4a7a"/></linearGradient>'
+    + '<linearGradient id="gold" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f5c563"/><stop offset="1" stop-color="#ffe2a0"/></linearGradient></defs>';
+  return svg(H, `<rect width="${W}" height="${H}" fill="url(#sky)"/><circle cx="352" cy="-20" r="110" fill="#ffffff" opacity="0.04"/>`
+    + `<path d="M262 86 C 296 48, 330 36, 366 42" fill="none" stroke="url(#gold)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0.5 7"/><path d="${PLANE}" transform="translate(366 42) rotate(10) scale(1.4)" fill="#ffffff"/><circle cx="262" cy="86" r="3.5" fill="#f5c563"/>`
+    + text(22, 52, fit(d.title, 24, 700, 220), { size: 24, weight: 700 }) + text(22, 76, fit(d.sub || '', 13.5, 400, 232), { size: 13.5, fill: '#b8c8da' }), defs);
 }

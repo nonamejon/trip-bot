@@ -22,7 +22,7 @@ import { officeKind, officeText } from './office.js';
 import { fileBytes, SAVED } from './archive.js';
 import { healthCheck } from './health.js';
 import { sendPicture } from './picture.js';
-import { optionsSvg, welcomeSvg, drawable } from './draw.js';
+import { optionsSvg, welcomeSvg, tripSvg, bannerSvg, drawable, legible } from './draw.js';
 import { O, AL, agentLang, PICK_TEXT, PICK_BUTTONS, COMMANDS, KB_TRIPS, KB_SEC } from './i18n.js';
 import { secMenu, importEvents, addEvent, changeEvent, eventsForRouter, addReminder, showAgenda, listReminders, doTranslate, doLetter, doRevise, handleSecCallback } from './secretary.js';
 
@@ -171,6 +171,22 @@ function compareRealText(env, L, lang, t, out) {
   return out.filter((x) => x !== null).join('\n');
 }
 
+// The booked trip: a picture of the flights with the reminders under it, else the same as text.
+async function sendBooked(env, chat, L, lang, t, lead, tail, markup = {}) {
+  const text = lead + (await tripText(env, L, lang, t)) + tail;
+  const o = t.offers[t.chosen] || {}, f = t.fields, parts = text.split('</blockquote>');
+  const pic = parts.length === 2 && tripPicture(L, t, L.booked, [
+    [L.out, o.src === 'aviasales' && o.outbound ? o.outbound : [dshort(f.date_from, lang), o.outbound].filter(Boolean).join(' · ')],
+    o.airline ? [L.flight, o.airline] : null,
+    o.return || f.date_to ? [L.back, o.return || dshort(f.date_to, lang)] : null,
+    o.hotel ? [L.hotel, o.hotel] : null,
+    o.total_price != null ? [L.total, money(o, lang)] : null,
+  ], { badge: L.statusWord.booked, badgeColor: 'green' });
+  // under the picture: the title line and everything after the card (reminders, hints)
+  const under = pic && `${lead}${parts[0].split('<blockquote>')[0].trim()}\n${parts[1].trim()}`;
+  return (pic && await sendPicture(env, chat, 'booked', () => tripSvg(pic), under, markup, text)) || send(env, chat, text, markup);
+}
+
 // "(✈️ 378 + 🏨 85/kecha)": the flight alone matches the Aviasales link; the total also has the hotel.
 // When the number of nights is unknown (no return date) the total is the flight alone: "164 USD (✈️ + 🏨 37/kecha)".
 const priceSplit = (L, o) => (o.flight_price == null ? ''
@@ -257,6 +273,38 @@ async function sendWelcome(env, chat, L, first = '') {
     || send(env, chat, lead + M.help, mainKb(L));
 }
 
+// One trip as a picture (draw.js tripSvg): the route on top, then rows of what is known, then the steps. Null when a
+// value is in letters the font lacks; the text card is used then.
+const BADGE = { collecting: 'amber', draft: 'amber', booked: 'green', done: 'green', cancelled: 'hint' };
+function tripPicture(L, t, heading, rows, more = {}) {
+  const f = t.fields, from = f.origin || L.origin;
+  rows = rows.filter((r) => r && r[1] != null && r[1] !== '').map(([a, b, w]) => [a, String(b), w]);
+  if (!L.pic || !drawable(from) || (f.destination && !drawable(f.destination)) || !rows.every((r) => legible(r[1]))) return null;
+  return { heading, code: t.code, from, to: f.destination || '', rows, ...more };
+}
+const stepsOf = (env, L, t) => { const M = modeL(env, L), cur = STEP_ORDER.indexOf(t.status); return STEP_ORDER.map((k, i) => ({ label: M.steps[k], state: i < cur ? 'done' : i === cur ? 'now' : 'next' })); };
+
+// Where a trip stands: the route, its dates and the steps as a picture, else the same as text.
+const statusPicture = (env, L, lang, t) => tripPicture(L, t, L.pic?.current, [[L.dates, t.fields.date_from || t.fields.date_flex ? datesLine(L, t.fields, lang, '—') : '']],
+  { badge: modeL(env, L).statusWord[t.status] || t.status, badgeColor: BADGE[t.status] || 'blue', steps: t.status === 'collecting' ? null : stepsOf(env, L, t) });
+async function sendStatus(env, chat, L, lang, t) {
+  const text = statusText(env, L, lang, t), pic = statusPicture(env, L, lang, t);
+  return (pic && await sendPicture(env, chat, 'status', () => tripSvg(pic), `<b>${esc(t.fields.destination || L.trip)}</b> · ${t.code}`, {}, text)) || send(env, chat, text);
+}
+
+// The request card: as a picture with the questions under it, else as text. Missing items show "?".
+function sendDraft(env, chat, L, lang, t, ask, markup = {}) {
+  const f = t.fields, flex = !!f.date_flex;
+  const pic = tripPicture(L, t, L.checkTitle, [
+    [L.dates, datesLine(L, f, lang, flex ? '—' : '?'), !f.date_from && !flex],
+    [L.travelers, f.travelers ? `${f.travelers}${f.traveler_names ? ` (${f.traveler_names})` : ''}` : '?', !f.travelers],
+    [L.flight, f.flight_pref || L.noPref], [L.baggage, f.baggage || L.baggageByFare], [L.hotel, f.hotel || L.noPref], [L.budget, f.budget || L.notSet], [L.notes, f.notes],
+  ]);
+  const under = [`<b>${L.checkTitle}</b> · ${t.code}`, ask, L.passportNote ? `<i>${L.passportNote}</i>` : ''].filter(Boolean).join('\n\n');
+  const text = draftText(L, lang, t) + (ask ? `\n\n${ask}` : '');
+  return (async () => (pic && await sendPicture(env, chat, 'request', () => tripSvg(pic), under, markup, text)) || send(env, chat, text, markup))();
+}
+
 // ======================= language =======================
 
 const askLanguage = (env, chat) => send(env, chat, PICK_TEXT, kb(PICK_BUTTONS));
@@ -323,7 +371,7 @@ export async function handleOwnerMessage(env, msg) {
 
   // The two sections on the bottom keyboard
   if (KB_TRIPS.has(text)) { await clearMode(env, uid); return tripsMenu(env, uid, chat, L, lang); }
-  if (KB_SEC.has(text)) { await clearMode(env, uid); return secMenu(env, chat, L); }
+  if (KB_SEC.has(text)) { await clearMode(env, uid); return secMenu(env, uid, chat, L, lang); }
 
   let media;
   try { media = await whileTyping(env, chat, () => mediaOf(env, msg, L)); } catch (e) { if (e.userText) return send(env, chat, e.userText); throw e; }
@@ -395,7 +443,7 @@ export async function handleOwnerMessage(env, msg) {
       await logEvent(env, 'owner', 'documents', td.id, { file: msg.document?.file_name || 'photo', ticket: tk });
       return applyTicket(env, td, tk, L, lang, chat);
     }
-    case 'trip_status': return send(env, chat, t ? statusText(env, L, lang, t) : L.noTripTell);
+    case 'trip_status': return t ? sendStatus(env, chat, L, lang, t) : send(env, chat, L.noTripTell);
     case 'trip_finish': { // the trip happened: stop reminders and close it (not a cancellation)
       // The trip he is on: the latest one whose flight has already left; else his only/next booked one.
       const row = await one(env, `SELECT id FROM trips WHERE owner_id = ? AND status IN ('booked', 'chosen')
@@ -502,7 +550,7 @@ async function setFlightTime(env, uid, chat, L, lang, tripId, said) {
   await saveTrip(env, t);
   await run(env, 'DELETE FROM reminders WHERE trip_id = ? AND sent_at IS NULL', t.id);
   await scheduleFlightReminders(env, t);
-  return send(env, chat, `${L.flightTimeSet}\n\n${await tripText(env, L, lang, t)}`);
+  return sendBooked(env, chat, L, lang, t, `${L.flightTimeSet}\n\n`, '');
 }
 
 // When a booked trip closes by itself: the day after the return, or 2 days after a one-way (or undated) flight.
@@ -530,7 +578,10 @@ async function tripsMenu(env, uid, chat, L, lang) {
   const t = await activeTrip(env, uid);
   const rows = [[[L.btnNewTrip, 'nt'], [L.btnAllTrips, 'mt']]];
   if (t) rows.unshift([[L.btnCurrentTrip, `tv:${t.id}`, 'primary']]);
-  return send(env, chat, `${L.tripsTitle}\n\n${t ? statusText(env, L, lang, t) + '\n\n' : ''}${L.tripsHint}`, kb(rows));
+  const text = `${L.tripsTitle}\n\n${t ? statusText(env, L, lang, t) + '\n\n' : ''}${L.tripsHint}`;
+  const pic = !L.pic ? null : !t ? { banner: true } : statusPicture(env, L, lang, t);
+  return (pic && await sendPicture(env, chat, 'trips', () => (pic.banner ? bannerSvg({ title: L.pic.tiles[0][0], sub: L.pic.tripsSub }) : tripSvg(pic)), L.tripsHint, kb(rows), text))
+    || send(env, chat, text, kb(rows));
 }
 
 // One trip: route, dates, booking, documents, and what can be done with it now.
@@ -564,7 +615,16 @@ async function tripCard(env, chat, L, lang, t) {
   if (t.status === 'booked' && !t.flight_at) rows.push([[L.btnFlightTime, `tf:${t.id}`]]);
   if (t.status === 'booked') rows.push([[L.btnFinishTrip, `tz:${t.id}`]]); // it happened: stop reminders (not a cancellation)
   if (OPEN.includes(t.status)) rows.push([[L.btnCancelTrip, `tx:${t.id}`]]);
-  return send(env, chat, lines.join('\n'), kb(rows));
+  const pic = tripPicture(L, t, L.pic?.trip, [
+    f.date_from || f.date_flex ? [L.dates, datesLine(L, f, lang, '—')] : null,
+    f.travelers ? [L.travelers, `${f.travelers}${f.traveler_names ? ` (${f.traveler_names})` : ''}`] : null,
+    o ? [L.bookingTitle, `${o.label} · ${money(o, lang)}`] : null,
+    o ? [L.flight, [o.airline, o.stops].filter(Boolean).join(' · ')] : null,
+    o?.outbound ? [L.out, o.outbound] : null, o?.return ? [L.back, o.return] : null, o?.hotel ? [L.hotel, o.hotel] : null,
+    t.flight_at && !o?.outbound ? [L.flightWord, fmtLocal(env, t.flight_at, lang)] : null,
+  ], { badge: L.statusWord[t.status] || t.status, badgeColor: BADGE[t.status] || 'blue' });
+  const under = `<b>✈️ ${route(L, t)}</b> · ${t.code}${t.status === 'sent' && t.due_at && !isSearch(env) ? '\n' + L.agentDue(fmtLocal(env, t.due_at, lang)) : ''}`;
+  return (pic && await sendPicture(env, chat, 'trip', () => tripSvg(pic), under, kb(rows), lines.join('\n'))) || send(env, chat, lines.join('\n'), kb(rows));
 }
 
 // The options: a picture of the flights (draw.js) with the links and the hotels under it; the same as text when the
@@ -688,14 +748,14 @@ async function showRequest(env, chat, t, L, lang, autoSearch = false) {
     // Where or when is missing: show the card and ask for it (and the optional items) in one message.
     if (t.status !== 'collecting') await setStatus(env, t, 'collecting', 'owner'); else await saveTrip(env, t);
     const ask = [`<b>${L.askMissing(hard.map((k) => askLabel(L, t.fields, k)).join(', '))}</b>`, hard.includes('city') ? L.cityHint : '', soft.length ? L.askOptional(soft.map((k) => L.field[k]).join(', ')) : '', hint].filter(Boolean).join('\n');
-    return send(env, chat, `${draftText(L, lang, t)}\n\n${ask}`, kb([...cityRows(t, L), [[L.btnCancel, `cx:${t.id}`]]]));
+    return sendDraft(env, chat, L, lang, t, ask, kb([...cityRows(t, L), [[L.btnCancel, `cx:${t.id}`]]]));
   }
   // Enough to send. Optional gaps are asked, but the approve button is always there.
   t.draft_at = Date.now(); t.nudged = 0;
   await setStatus(env, t, 'draft', 'owner');
-  if (autoSearch) { await send(env, chat, draftText(L, lang, t)); return approve(env, t); }
+  if (autoSearch) { await sendDraft(env, chat, L, lang, t, ''); return approve(env, t); }
   const ask = [soft.length ? L.askOptional(soft.map((k) => L.field[k]).join(', ')) : '', soft.length ? hint : ''].filter(Boolean).join('\n');
-  return send(env, chat, draftText(L, lang, t) + (ask ? `\n\n${ask}` : ''), kb([[[L.btnApprove, `ap:${t.id}`]], [[L.btnEdit, `ed:${t.id}`], [L.btnCancel, `cx:${t.id}`]]]));
+  return sendDraft(env, chat, L, lang, t, ask, kb([[[L.btnApprove, `ap:${t.id}`]], [[L.btnEdit, `ed:${t.id}`], [L.btnCancel, `cx:${t.id}`]]]));
 }
 
 // ======================= commands =======================
@@ -729,7 +789,7 @@ async function ownerCommand(env, msg, text) {
     case '/today': { const d = localISODate(env); return showAgenda(env, uid, chat, L, lang, d, d); }
     case '/reminders': return listReminders(env, uid, chat, L, lang);
     case '/new': return send(env, chat, L.whereWhen);
-    case '/status': { const t = await activeTrip(env, uid); return send(env, chat, t ? statusText(env, L, lang, t) : L.noTripTell); }
+    case '/status': { const t = await activeTrip(env, uid); return t ? sendStatus(env, chat, L, lang, t) : send(env, chat, L.noTripTell); }
     case '/trips': return myTrips(env, L, lang, uid, chat);
     case '/cancel': { const t = await activeTrip(env, uid); return t ? askCancel(env, t) : send(env, chat, L.noCancel); }
     case '/passport': {
@@ -898,7 +958,7 @@ export async function handleCallback(env, cq) {
   if (a === 'lg') { await answer(); await dropKeyboard(); return chooseLanguage(env, uid, chat, idStr); }
   if (a === 'nt') { await answer(); return send(env, chat, L.whereWhenVoice); }
   if (a === 'mt') { await answer(); return myTrips(env, L, lang, uid, chat); }
-  if (a === 'st') { await answer(); const t = await activeTrip(env, uid); return send(env, chat, t ? statusText(env, L, lang, t) : L.noTrip); }
+  if (a === 'st') { await answer(); const t = await activeTrip(env, uid); return t ? sendStatus(env, chat, L, lang, t) : send(env, chat, L.noTrip); }
   if (a === 'doc') {
     const d = await one(env, 'SELECT d.* FROM documents d JOIN trips t ON t.id = d.trip_id WHERE d.id = ? AND t.owner_id = ?', +idStr, uid);
     await answer(d ? undefined : L.staleBtn);
@@ -1216,7 +1276,7 @@ async function finishBooking(env, t, source = 'agent') {
   await run(env, 'UPDATE jobs SET done_at = ? WHERE trip_id = ? AND done_at IS NULL', Date.now(), t.id); // no search after booking
   await scheduleFlightReminders(env, t);
   const timeHint = source === 'search' && t.flight_at ? `\n\n${L.checkTimeHint}` : '';
-  await send(env, t.owner_id, (await tripText(env, L, lang, t)) + timeHint, kb([[[t.flight_at ? L.btnChangeTime : L.btnFlightTime, `tf:${t.id}`]]]));
+  await sendBooked(env, t.owner_id, L, lang, t, '', timeHint, kb([[[t.flight_at ? L.btnChangeTime : L.btnFlightTime, `tf:${t.id}`]]]));
   await tgUpload(env, 'sendDocument', { chat_id: t.owner_id, caption: L.icsCaption }, 'document', `${t.code}.ics`, tripIcs(t, o, L), 'text/calendar')
     .catch((e) => reportError(env, e, 'send ics'));
 }

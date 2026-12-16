@@ -1,6 +1,6 @@
 // Draws sample pictures to a folder, to look at them: node scripts/preview.mjs <out-dir>
 import fs from 'node:fs';
-import { optionsSvg, yearSvg, welcomeSvg } from '../src/draw.js';
+import { optionsSvg, yearSvg, welcomeSvg, tripSvg, agendaSvg, bannerSvg } from '../src/draw.js';
 import { nodePng } from '../test/png-node.mjs';
 const out = process.argv[2] || '.';
 const save = async (name, svg) => { const t = performance.now(); const png = await nodePng(svg); fs.writeFileSync(`${out}/${name}.png`, png); console.log(name, png.length, 'bytes', Math.round(performance.now() - t), 'ms'); };
@@ -19,3 +19,12 @@ await save('year', yearSvg({ title: 'Dekabr 2026 – Noyabr 2027', months, today
 await save('month', yearSvg({ title: 'Yanvar 2027', months: [{ y: 2027, m: 1, name: 'Yanvar 2027' }], today: '2027-01-05', marks: [{ from: '2027-01-25', to: '2027-01-28', title: 'Dubay', when: '25 – 28-yanvar' }] }));
 await save('welcome', welcomeSvg({ hello: 'Assalomu alaykum!', sub: 'Shaxsiy yordamchingiz', tiles: [['Safarlarim', 'Reyslar, mehmonxonalar,', 'bronlar, hujjatlar'], ['Kotib', 'Taqvim, eslatmalar,', 'tarjimalar, xatlar']] }));
 await save('welcome-ru', welcomeSvg({ hello: 'Здравствуйте!', sub: 'Ваш личный помощник', tiles: [['Поездки', 'Рейсы, отели,', 'брони, документы'], ['Секретарь', 'Календарь, напоминания,', 'переводы, письма']] }));
+await save('trip-request', tripSvg({ heading: 'Soʻrovingizni tekshiring', code: 'T-0009', from: 'Toshkent', to: 'Guanchjou', rows: [['Sanalar', '15-mart – 20-mart (5 kecha)'], ['Yoʻlovchilar', '?', true], ['Parvoz', 'ertalabki reys, toʻgʻri reys boʻlsa yaxshi, biznes klass'], ['Bagaj', 'tarifga koʻra (Aviasales’da koʻrsatiladi)'], ['Mehmonxona', 'belgilanmagan'], ['Byudjet', 'belgilanmagan']] }));
+await save('trip-status', tripSvg({ heading: 'Joriy safar', code: 'T-0009', from: 'Toshkent', to: 'Guanchjou', badge: 'variantlar tayyor', rows: [['Sanalar', '15-mart – 20-mart (5 kecha)']], steps: [
+  { label: 'Tasdiqlashingiz kutilmoqda', state: 'done' }, { label: 'Variantlar qidirilmoqda', state: 'done' }, { label: 'Variantlar tayyor, tanlov sizda', state: 'done' }, { label: 'Bron qilishingiz kutilmoqda', state: 'now' }, { label: 'Bron qilindi', state: 'next' }, { label: 'Safar yakunlandi', state: 'next' }] }));
+await save('trip-booked', tripSvg({ heading: 'Bron qilindi', code: 'T-0009', from: 'Toshkent', to: 'Istanbul', badge: 'bron qilindi', badgeColor: 'green', rows: [['Ketish', '5-yanvar, 10:55 · yoʻlda 5 soat 35 daq'], ['Reys', 'Centrum Air · C6 301'], ['Qaytish', '9-yanvar, 16:00 · toʻgʻri reys'], ['Jami', '161 USD']] }));
+await save('agenda', agendaSvg({ title: 'Shaxsiy kotib', sub: 'Bugun va ertaga', more: (n) => `+ yana ${n} ta`, days: [
+  { label: 'Bugun, chorshanba, 16-dekabr', items: [{ time: '15:00', title: 'Investorlar bilan uchrashuv', note: 'Hilton mehmonxonasi', kind: 'event' }, { time: '15:30', title: 'Bank bilan qoʻngʻiroq', note: '15:30–16:00', kind: 'event' }, { time: '20:00', title: 'Dori ichish', note: 'har kuni', kind: 'reminder' }] },
+  { label: 'Ertaga, payshanba, 17-dekabr', items: [{ time: '07:25', title: 'Reys: Toshkent → Frankfurt', note: 'T-0002', kind: 'flight' }, { time: '', title: 'Yaponiya', note: '17 – 22-dekabr', kind: 'event' }] }] }));
+await save('agenda-empty', agendaSvg({ title: 'Bugun, chorshanba, 16-dekabr', days: [], empty: 'Bu kunlarga rejalar yoʻq.' }));
+await save('banner', bannerSvg({ title: 'Safarlarim', sub: 'Reyslar, mehmonxonalar, bronlar' }));

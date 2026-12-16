@@ -253,7 +253,7 @@ Object.assign(O.uz, {
   kbTrips: '✈️ Safarlarim', kbSec: '🗂 Kotib',
   tripsTitle: '✈️ <b>Mening safarlarim</b>',
   tripsHint: 'Yangi safar uchun qayerga va qachon borishingizni yozing yoki ovozli xabar yuboring.',
-  btnNewTrip: '➕ Yangi safar', btnAllTrips: '📋 Barcha safarlar', btnCurrentTrip: '🔎 Joriy safar',
+  btnNewTrip: '➕ Yangi safar', btnAllTrips: '📋 Barchasi', btnCurrentTrip: '🔎 Joriy safar',
   btnWriteAgent: '💬 Agentga yozish', btnOptions: '📋 Variantlarni koʻrish', btnDocs: (n) => `📎 Hujjatlar (${n})`,
   btnTripIcs: '📅 Kalendar fayli', btnFlightTime: '🕒 Reys vaqtini kiritish', btnCancelTrip: '❌ Safarni bekor qilish',
   statusLabel: 'Holat', bookingTitle: 'Bron',
@@ -267,7 +267,7 @@ Object.assign(O.uz, {
   secTitle: '🗂 <b>Shaxsiy kotib</b>',
   secHint: 'Tugmani bosing yoki oddiy soʻz bilan yozing, masalan:\n<blockquote>• Ertaga 15:00 da Hilton’da investorlar bilan uchrashuv\n• Har kuni ertalab 8 da dori ichishni eslat\n• Ushbu matnni rus tiliga tarjima qil: … (yoki hujjat rasmini yuboring)\n• Germaniya elchixonasiga viza boʻyicha xat yoz</blockquote>',
   btnToday: '📅 Bugun', btnTomorrow: '📅 Ertaga', btnWeek: '📆 Hafta', btnReminders: '⏰ Eslatmalar',
-  btnTranslate: '🌐 Tarjima', btnLetter: '✉️ Xat yozish', btnCalLink: '📲 Telefon kalendariga ulash',
+  btnTranslate: '🌐 Tarjima', btnLetter: '✉️ Xat yozish', btnCalLink: '📲 Telefonga ulash',
   today: 'Bugun', tomorrow: 'Ertaga',
   agendaEmpty: 'Bu kunlarga rejalar yoʻq.',
   allDay: 'kun boʻyi', flightWord: 'Reys', tripWord: 'Safar',
@@ -323,7 +323,7 @@ Object.assign(O.ru, {
   secTitle: '🗂 <b>Личный секретарь</b>',
   secHint: 'Нажмите кнопку или напишите своими словами, например:\n<blockquote>• Завтра в 15:00 встреча с инвесторами в Hilton\n• Напоминай каждый день в 8 утра выпить лекарство\n• Переведи на узбекский: … (или пришлите фото документа)\n• Напиши письмо в посольство Германии насчёт визы</blockquote>',
   btnToday: '📅 Сегодня', btnTomorrow: '📅 Завтра', btnWeek: '📆 Неделя', btnReminders: '⏰ Напоминания',
-  btnTranslate: '🌐 Перевод', btnLetter: '✉️ Написать письмо', btnCalLink: '📲 Подключить к календарю телефона',
+  btnTranslate: '🌐 Перевод', btnLetter: '✉️ Написать письмо', btnCalLink: '📲 В телефон',
   today: 'Сегодня', tomorrow: 'Завтра',
   agendaEmpty: 'На эти дни планов нет.',
   allDay: 'весь день', flightWord: 'Рейс', tripWord: 'Поездка',
@@ -696,3 +696,5 @@ O.ru.pic = { hello: 'Здравствуйте!', sub: 'Ваш личный по�
   tiles: [['Поездки', 'Рейсы, отели,', 'брони, документы'], ['Секретарь', 'Календарь, напоминания,', 'переводы, письма']],
   dur: (h, m) => `${h} ч${m ? ` ${m} мин` : ''}`, more: (n) => `+ ещё ${n}` };
 O.uz.hotelsShort = (dates) => `🏨 <b>Mehmonxonalar</b> · ${dates}:`; O.ru.hotelsShort = (dates) => `🏨 <b>Отели</b> · ${dates}:`;
+Object.assign(O.uz.pic, { current: 'Joriy safar', tripsSub: 'Reyslar, mehmonxonalar, bronlar', sec: 'Shaxsiy kotib', soon: 'Bugun va ertaga', morning: 'Xayrli tong!', trip: 'Safar' });
+Object.assign(O.ru.pic, { current: 'Текущая поездка', tripsSub: 'Рейсы, отели, брони', sec: 'Личный секретарь', soon: 'Сегодня и завтра', morning: 'Доброе утро!', trip: 'Поездка' });

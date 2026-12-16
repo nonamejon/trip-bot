@@ -11,7 +11,8 @@ export const fitsCaption = (html) => plainText(html).length <= 1000;
 
 const KEPT = new Map();
 
-export async function sendPicture(env, chatId, name, makeSvg, caption = '', extra = {}) {
+// `logText`: what the chat log keeps when the picture itself carries the content (the plan of a day).
+export async function sendPicture(env, chatId, name, makeSvg, caption = '', extra = {}, logText = null) {
   if (env.PICTURES === 'off' || !fitsCaption(caption)) return null;
   let m;
   try {
@@ -29,7 +30,7 @@ export async function sendPicture(env, chatId, name, makeSvg, caption = '', extr
   if (env.DB && !env.noChatLog && isUser(env, chatId)) {
     const btns = (extra.reply_markup?.inline_keyboard || []).flat().map((b) => b.text);
     await env.DB.prepare('INSERT INTO chat_log (owner_id, dir, text, ts) VALUES (?, ?, ?, ?)')
-      .bind(Number(chatId), 'out', (`[picture: ${name}]\n${plainText(caption)}` + (btns.length ? `\n[buttons: ${btns.join(' | ')}]` : '')).slice(0, 2000), Date.now()).run().catch(() => {});
+      .bind(Number(chatId), 'out', (`[picture: ${name}]\n${plainText(logText ?? caption)}` + (btns.length ? `\n[buttons: ${btns.join(' | ')}]` : '')).slice(0, 2000), Date.now()).run().catch(() => {});
   }
   return m;
 }

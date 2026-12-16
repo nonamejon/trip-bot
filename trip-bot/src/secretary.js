@@ -2,7 +2,7 @@
 // Messages reach here from flow.js after the router (gemini.routeMessage) decides what they are for.
 
 import { sendPicture, fitsCaption } from './picture.js';
-import { yearSvg } from './draw.js';
+import { yearSvg, agendaSvg, legible } from './draw.js';
 import {
   MIN, HOUR, DAY, one, all, run, claim, sendOrRelease, logEvent, esc, fmtLocal, hmLocal, localToUtc, localISODate, tz,
   setMode, strings, dayStart, addDaysISO, dayLabel, dshort, getTrip, isUser, userIds,
@@ -20,12 +20,23 @@ const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 // ======================= menu =======================
 
-export function secMenu(env, chat, L) {
-  return send(env, chat, `${L.secTitle}\n\n${L.secHint}`, kb([
+export async function secMenu(env, uid, chat, L, lang) {
+  const rows = kb([
     [[L.btnToday, 'ag:t'], [L.btnTomorrow, 'ag:m'], [L.btnWeek, 'ag:w'], [L.btnYear, 'ag:y']],
     [[L.btnReminders, 'rl'], [L.btnTranslate, 'sm:tr']],
     [[L.btnLetter, 'sm:lt'], [L.btnCalLink, 'cl']],
-  ]));
+  ]);
+  // The section opens with today and tomorrow as a card, the examples under it.
+  const today = localISODate(env), a = L.pic ? await agenda(env, uid, L, lang, today, addDaysISO(today, 1)).catch(() => null) : null;
+  const pic = L.pic && agendaPicture(L, a, L.pic.sec, L.pic.soon);
+  return (pic && await sendPicture(env, chat, 'secretary', () => agendaSvg(pic), L.secHint, rows, `${L.secTitle}\n\n${L.secHint}`)) || send(env, chat, `${L.secTitle}\n\n${L.secHint}`, rows);
+}
+
+// What the plan picture shows: the days with their lines. Null when a title is in letters the font lacks.
+function agendaPicture(L, a, title, sub = '') {
+  const days = a?.days || [];
+  if (!days.every((d) => d.items.every((it) => legible(it.title)))) return null;
+  return { title, sub, days: days.length === 1 && !sub ? [{ items: days[0].items }] : days, empty: L.agendaEmpty, more: L.pic.more };
 }
 
 // ======================= calendar =======================
@@ -240,7 +251,7 @@ async function importConfirm(env, id, uid, chat, L, add) {
 export async function agenda(env, uid, L, lang, fromISO, toISO) {
   const from = dayStart(env, fromISO), to = dayStart(env, addDaysISO(toISO, 1));
   const days = new Map(); // iso -> [[sortKey, line, lineInAYearView]]
-  const put = (iso, key, line, whole = null) => { if (iso >= fromISO && iso <= toISO) { if (!days.has(iso)) days.set(iso, []); days.get(iso).push([key, line, whole]); } };
+  const put = (iso, key, line, whole = null, item = null) => { if (iso >= fromISO && iso <= toISO) { if (!days.has(iso)) days.set(iso, []); days.get(iso).push([key, line, whole, item]); } };
   // Over a long range (more than two weeks, up to a year) each line carries its own date, and repeats are listed once.
   const long = (Date.parse(toISO) - Date.parse(fromISO)) / 864e5 > 14;
 
@@ -255,9 +266,10 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
     if (e.all_day && e.end_at > e.start_at) {
       if (iso < fromISO && !long) continue;
       const line = `• ${dshort(iso, lang)} – ${dshort(localISODate(env, e.end_at), lang)}: ${esc(e.title)}`;
-      put(iso < fromISO ? fromISO : iso, e.start_at - 1, line, line);
-    } else if (e.all_day) put(iso, e.start_at - 1, `• ${L.allDay}: ${esc(e.title)}`, `• ${dshort(iso, lang)}: ${esc(e.title)}`);
-    else put(iso, e.start_at, `• ${hmLocal(env, e.start_at)}${e.end_at ? '–' + hmLocal(env, e.end_at) : ''} ${esc(e.title)}${e.location ? ` · 📍 ${esc(e.location)}` : ''}`);
+      put(iso < fromISO ? fromISO : iso, e.start_at - 1, line, line, { time: '', title: e.title, note: `${dshort(iso, lang)} – ${dshort(localISODate(env, e.end_at), lang)}`, kind: 'event' });
+    } else if (e.all_day) put(iso, e.start_at - 1, `• ${L.allDay}: ${esc(e.title)}`, `• ${dshort(iso, lang)}: ${esc(e.title)}`, { time: '', title: e.title, note: L.allDay, kind: 'event' });
+    else put(iso, e.start_at, `• ${hmLocal(env, e.start_at)}${e.end_at ? '–' + hmLocal(env, e.end_at) : ''} ${esc(e.title)}${e.location ? ` · 📍 ${esc(e.location)}` : ''}`, null,
+      { time: hmLocal(env, e.start_at), title: e.title, note: [e.end_at ? `${hmLocal(env, e.start_at)}–${hmLocal(env, e.end_at)}` : '', e.location || ''].filter(Boolean).join(' · '), kind: 'event' });
     evs.push(e);
   }
   // Reminders in the range; a repeating one appears on every day it fires (a daily pill: each day of the week).
@@ -267,7 +279,7 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
     if (r.repeat === 'none' && r.due_at >= from) { const d = localISODate(env, r.due_at); marks.push({ from: d, to: d, title: r.text, when: `${dshort(d, lang)}, ${hmLocal(env, r.due_at)}` }); }
     if (long && r.repeat !== 'none') { repeats.push(`• 🔁 ${L.repeatWord[r.repeat] || ''}, ${hmLocal(env, r.due_at)} — ${esc(r.text)}`); continue; }
     for (let due = r.due_at, n = 0; due != null && due < to && n < 62; due = r.repeat === 'none' ? null : nextDue(env, due, r.repeat, r.anchor_day), n++) {
-      if (due >= from) put(localISODate(env, due), due, `• ⏰ ${hmLocal(env, due)} ${esc(r.text)}${r.repeat !== 'none' ? ' 🔁' : ''}`);
+      if (due >= from) put(localISODate(env, due), due, `• ⏰ ${hmLocal(env, due)} ${esc(r.text)}${r.repeat !== 'none' ? ' 🔁' : ''}`, null, { time: hmLocal(env, due), title: r.text, note: r.repeat !== 'none' ? L.repeatWord[r.repeat] || '' : '', kind: 'reminder' });
     }
   }
 
@@ -276,11 +288,12 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
   for (const row of await all(env, `SELECT id FROM trips WHERE owner_id = ? AND status = 'booked'`, uid)) {
     const t = await getTrip(env, row.id), f = t.fields;
     const route = `${esc(f.origin || L.origin)} → ${esc(f.destination || '?')}`;
-    if (t.flight_at) put(localISODate(env, t.flight_at), t.flight_at, `• ✈️ ${hmLocal(env, t.flight_at)} ${L.flightWord}: ${route} (${t.code})`);
-    else if (isDate(f.date_from)) put(f.date_from, dayStart(env, f.date_from) - 2, `• ✈️ ${L.flightWord}: ${route} (${t.code})`);
+    const plain = `${f.origin || L.origin} → ${f.destination || '?'}`;
+    if (t.flight_at) put(localISODate(env, t.flight_at), t.flight_at, `• ✈️ ${hmLocal(env, t.flight_at)} ${L.flightWord}: ${route} (${t.code})`, null, { time: hmLocal(env, t.flight_at), title: `${L.flightWord}: ${plain}`, note: t.code, kind: 'flight' });
+    else if (isDate(f.date_from)) put(f.date_from, dayStart(env, f.date_from) - 2, `• ✈️ ${L.flightWord}: ${route} (${t.code})`, null, { time: '', title: `${L.flightWord}: ${plain}`, note: t.code, kind: 'flight' });
     const out = t.flight_at ? localISODate(env, t.flight_at) : isDate(f.date_from) ? f.date_from : null, back = isDate(f.date_to) && !f.one_way && f.date_to >= out ? f.date_to : out;
     if (out && back >= fromISO && out <= toISO) marks.push({ from: out, to: back, title: `${f.origin || L.origin} → ${f.destination || '?'}`, when: back !== out ? `${dshort(out, lang)} – ${dshort(back, lang)}` : dshort(out, lang) });
-    if (isDate(f.date_to) && !f.one_way) put(f.date_to, dayStart(env, f.date_to) - 1, `• 🛬 ${L.back}: ${esc(f.destination || '?')} → ${esc(f.origin || L.origin)} (${t.code})`);
+    if (isDate(f.date_to) && !f.one_way) put(f.date_to, dayStart(env, f.date_to) - 1, `• 🛬 ${L.back}: ${esc(f.destination || '?')} → ${esc(f.origin || L.origin)} (${t.code})`, null, { time: '', title: `${L.back}: ${f.destination || '?'} → ${f.origin || L.origin}`, note: t.code, kind: 'flight' });
   }
   if (!days.size && !repeats.length) return long ? { text: null, events: [], marks } : null;
   const today = localISODate(env), tomorrow = addDaysISO(today, 1);
@@ -300,7 +313,8 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
     const name = iso === today ? `${L.today}, ` : iso === tomorrow ? `${L.tomorrow}, ` : '';
     return `<b>📅 ${name}${dayLabel(iso, lang)}</b>\n` + days.get(iso).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join('\n');
   });
-  return { text: blocks.join('\n\n'), events: evs, marks };
+  const list = [...days.keys()].sort().map((iso) => ({ iso, label: `${iso === today ? `${L.today}, ` : iso === tomorrow ? `${L.tomorrow}, ` : ''}${dayLabel(iso, lang)}`, items: days.get(iso).sort((x, y) => x[0] - y[0]).map((x) => x[3]).filter(Boolean) }));
+  return { text: blocks.join('\n\n'), events: evs, marks, days: list };
 }
 
 export async function showAgenda(env, uid, chat, L, lang, fromISO, toISO) {
@@ -321,6 +335,11 @@ export async function showAgenda(env, uid, chat, L, lang, fromISO, toISO) {
     const under = fitsCaption(text);
     const m = await sendPicture(env, chat, 'calendar', () => yearSvg(pic), under ? text : '', under ? kb(rows) : {});
     if (m && under) return m;
+  }
+  if (L.pic && (Date.parse(toISO) - Date.parse(fromISO)) / 864e5 <= 14) { // a day or a week: the plan as a card
+    const pic = agendaPicture(L, a, fromISO === toISO ? `${fromISO === localISODate(env) ? `${L.today}, ` : ''}${dayLabel(fromISO, lang)}` : `${dshort(fromISO, lang)} – ${dshort(toISO, lang)}`);
+    const m = pic && await sendPicture(env, chat, 'plan', () => agendaSvg(pic), '', kb(rows), text);
+    if (m) return m;
   }
   return sendLong(env, chat, text, kb(rows));
 }
@@ -586,5 +605,9 @@ async function morningBriefFor(env, uid) {
   if (!(await claim(env, `UPDATE prefs SET brief_date = ? WHERE telegram_id = ? AND COALESCE(brief_date, '') <> ?`, today, uid, today))) return;
   const { lang, L } = await strings(env, uid);
   const a = await agenda(env, uid, L, lang, today, today);
-  if (a) { await sendLong(env, uid, `${L.briefTitle}\n\n${a.text}`); await logEvent(env, 'cron', 'morning_brief'); }
+  if (a) {
+    const pic = L.pic && agendaPicture(L, a, L.pic.morning, dayLabel(today, lang));
+    if (!(pic && await sendPicture(env, uid, 'brief', () => agendaSvg(pic), L.briefTitle, {}, `${L.briefTitle}\n\n${a.text}`))) await sendLong(env, uid, `${L.briefTitle}\n\n${a.text}`);
+    await logEvent(env, 'cron', 'morning_brief');
+  }
 }

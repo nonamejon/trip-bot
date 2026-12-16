@@ -883,11 +883,24 @@ assert(lastKb().includes(`bl:${sTrip}`) && !lastKb().includes('aw:'), 'card: boo
     const cal = sent.slice(n1).filter((x) => x.method === 'sendPhoto' || x.method === 'sendMessage');
     assert(cal[0]?.method === 'sendPhoto' && /image\/png/.test(cal[0].p.photo) && (cal.length === 1 ? cal[0].p.caption.includes('📅') && !!cal[0].p.reply_markup : cal[1].method === 'sendMessage' && !!cal[1].p.reply_markup),
       'year view: the months as a picture; the list under it, or right after it when it is long');
+    const pic = () => sent.slice(n1).find((x) => x.method === 'sendPhoto')?.p, lastLog = () => sqlite.prepare(`SELECT text FROM chat_log WHERE dir = 'out' ORDER BY id DESC`).get().text;
     n1 = sent.length;
-    await tap('ag:w');
-    assert(!sent.slice(n1).some((x) => x.method === 'sendPhoto'), 'a week stays a plain list');
+    await tap('ag:w'); show('a week as a card');
+    assert(pic() && !pic().caption && JSON.parse(pic().reply_markup).inline_keyboard[0].length === 4 && lastLog().startsWith('[picture: plan]') && lastLog().includes('Uchrashuv'), 'a week: the plan is a card with the same buttons; the list itself is kept in the chat log');
+    n1 = sent.length;
+    await say('🗂 Kotib'); show('secretary section as a card');
+    assert(pic() && pic().caption.includes('<blockquote>') && pic().reply_markup.includes('"ag:t"') && pic().reply_markup.includes('📲 Telefonga ulash') && !sent.slice(n1).some((x) => x.method === 'sendMessage'), 'secretary section: today and tomorrow as a card, the examples under it, short button labels');
+    n1 = sent.length;
+    await say('✈️ Safarlarim'); show('trips section as a card');
+    assert(pic() && pic().caption === O.uz.tripsHint && pic().reply_markup.includes(`"tv:${r.id}"`) && pic().reply_markup.includes('📋 Barchasi') && lastLog().includes('Variantlar tayyor'), 'trips section: the current trip with its steps as a card');
+    n1 = sent.length;
+    await tap(`tv:${r.id}`); show('trip card as a picture');
+    assert(pic() && pic().caption.includes('→ Istanbul') && pic().caption.includes('T-00') && pic().reply_markup.includes(`"ov:${r.id}"`), 'one trip: a card with its buttons');
+    env.toPng = async () => { throw new Error('no drawing today'); };
+    n1 = sent.length;
+    await say('🗂 Kotib');
+    assert(!pic() && lastText().includes('Shaxsiy kotib') && lastText().includes('<blockquote>'), 'drawing failed: the section opens as text');
     env.PICTURES = 'off'; delete env.toPng;
-    assert(photos().length === p0 + 3, 'three pictures in all: options, welcome, calendar');
   }
   r = await realTrip('2026-11-12', null); show('real fares: no return date');
   assert(lastText().includes('12-noyabr – 13-noyabr') && lastText().includes('1 kecha koʻrsatildi') && lastText().includes('checkin=2026-11-12&amp;checkout=2026-11-13'), 'no return date: hotels and Booking.com for the arrival night, and it says so');
