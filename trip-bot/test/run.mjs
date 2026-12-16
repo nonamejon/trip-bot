@@ -32,7 +32,7 @@ class Stmt {
 const env = {
   DB: { prepare: (s) => new Stmt(s) },
   OWNER_ID: '111', ADMIN_ID: '222', AGENT_MODE: 'mock', SELF_CHECK: 'off', PICTURES: 'off', RICH: 'off', MOCK_MIRROR: 'true', MOCK_DELAY_MIN: '2',
-  GEMINI_MODEL: 'gemini-3.8-flash', AGENT_SLA_MIN: '240', NUDGE_MIN: '120', TZ_OFFSET_MIN: '300',
+  GEMINI_MODEL: 'gemini-4-hydrogen', AGENT_SLA_MIN: '240', NUDGE_MIN: '120', TZ_OFFSET_MIN: '300',
   TELEGRAM_TOKEN: 'TOKEN', GEMINI_API_KEY: 'KEY', WEBHOOK_SECRET: 'sec', PUBLIC_URL: 'https://bot.example', BRIEF_HOUR: '8',
   PASSPORT_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
 };
@@ -52,7 +52,7 @@ const geminiCalls = [];
 globalThis.fetch = async (url, init = {}) => {
   url = String(url);
   if (url.includes('generativelanguage.googleapis.com')) {
-    if (failNextGemini && url.includes('gemini-3.8-flash')) {
+    if (failNextGemini && url.includes('gemini-4-hydrogen')) {
       failNextGemini = false; geminiCalls.push('503');
       return new Response('{"error":{"code":503,"message":"high demand"}}', { status: 503 });
     }
@@ -1274,7 +1274,7 @@ const alerts = () => sent.filter((x) => /Bot (error|warning)/.test(x.p.text || '
 let a0 = alerts();
 await reportError(env, new Error('D1_ERROR: Network connection lost.'), 'cron checks');
 assert(alerts() === a0, 'a single D1 network blip does not alert anyone');
-await reportError(env, new Error('Gemini gemini-3.8-flash timed out after 25 s'), 'routeMessage');
+await reportError(env, new Error('Gemini gemini-4-hydrogen timed out after 25 s'), 'routeMessage');
 await reportError(env, new Error('D1_ERROR: Network connection lost.'), 'cron checks');
 await reportError(env, new Error('D1_ERROR: Network connection lost.'), 'cron checks');
 assert(alerts() === a0 + 1 && sent.at(-1).p.chat_id === '111', 'repeated glitches: one warning, to the alert list only');
@@ -1283,8 +1283,8 @@ await reportError(env, new Error('TypeError: x is undefined'), 'update 1');
 assert(alerts() === a0 + 1, 'a real error alerts at once');
 
 a0 = alerts();
-await reportError(env, new Error('Gemini gemini-3.8-flash HTTP 402: {"error":{"message":"Your prepayment credits are depleted."}}'), 'routeMessage');
-await reportError(env, new Error('Gemini gemini-3.8-flash HTTP 402: {"error":{"message":"Your prepayment credits are depleted."}}'), 'routeMessage');
+await reportError(env, new Error('Gemini gemini-4-hydrogen HTTP 402: {"error":{"message":"Your prepayment credits are depleted."}}'), 'routeMessage');
+await reportError(env, new Error('Gemini gemini-4-hydrogen HTTP 402: {"error":{"message":"Your prepayment credits are depleted."}}'), 'routeMessage');
 assert(alerts() === a0 && sent.filter((x) => /Gemini credit has run out/.test(x.p.text || '')).length === 1, 'Gemini out of credit: one clear alert an hour, not one per message');
 
 // The daily self-check: live fares, the archive and Gemini. A failure alerts the maintainer, once.

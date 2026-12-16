@@ -4,7 +4,7 @@
 
 import { routeMessage, parseRequest } from '../src/gemini.js';
 
-const env = { GEMINI_API_KEY: process.env.GEMINI_API_KEY, GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-3.8-flash', TZ_OFFSET_MIN: '300' };
+const env = { GEMINI_API_KEY: process.env.GEMINI_API_KEY, GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-4-hydrogen', TZ_OFFSET_MIN: '300' };
 if (!env.GEMINI_API_KEY) { console.error('Set GEMINI_API_KEY'); process.exit(1); }
 const md = (iso) => (iso || '').slice(5); // compare month-day only, so the set keeps working next year
 const trip = (status, destination = 'Istanbul') => ({ code: 'T-0009', status, destination });

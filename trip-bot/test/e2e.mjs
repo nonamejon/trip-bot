@@ -43,7 +43,7 @@ const ME = 111;
 const env = {
   DB: { prepare: (s) => new Stmt(s) },
   OWNER_ID: String(ME), ADMIN_ID: '', AGENT_MODE: 'search', AGENT_LANG: 'uz', SELF_CHECK: 'off',
-  GEMINI_MODEL: 'gemini-3.8-flash', AGENT_SLA_MIN: '240', NUDGE_MIN: '120', TZ_OFFSET_MIN: '300', BRIEF_HOUR: '8',
+  GEMINI_MODEL: 'gemini-4-hydrogen', AGENT_SLA_MIN: '240', NUDGE_MIN: '120', TZ_OFFSET_MIN: '300', BRIEF_HOUR: '8',
   TELEGRAM_TOKEN: 'TOKEN', GEMINI_API_KEY: process.env.GEMINI_API_KEY, WEBHOOK_SECRET: 'sec', PUBLIC_URL: 'https://bot.example',
   TRAVELPAYOUTS_TOKEN: process.env.TRAVELPAYOUTS_TOKEN || 'stub', TRAVELPAYOUTS_MARKER: '800005',
   PASSPORT_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),

@@ -41,7 +41,7 @@ MOCK_MIRROR = "true"
 # Mock agent only: minutes before the mock agent answers.
 MOCK_DELAY_MIN = "2"
 
-GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_MODEL = "gemini-4-hydrogen"
 
 # Timing rules (minutes). Lower them while testing.
 AGENT_SLA_MIN = "240"   # agent should answer within this; then the bot reminds the agent

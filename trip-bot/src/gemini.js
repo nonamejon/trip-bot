@@ -18,7 +18,7 @@ const STYLE = {
 const style = (lang) => STYLE[lang] || STYLE.uz;
 
 // thinking: 'low' for quick routing steps (Gemini 3 thinking level); omitted = model default.
-// timeoutMs: how long one call may take. Writing tasks (letters, offers) can take 10-25 s on Gemini 3.8 Flash.
+// timeoutMs: how long one call may take. Writing tasks (letters, offers) can take 10-25 s on Gemini.
 // tools: e.g. [{ google_search: {} }] to let Gemini search the web (then no schema; it returns text).
 // thinkingBudget: a cap on thinking tokens instead of a level (a level alone sometimes runs to 6,000 tokens and 40 s).
 export async function gemini(env, { prompt, media = [], schema = null, temperature = 0.2, thinking = null, thinkingBudget = null, timeoutMs = 25000, tools = null }) {
@@ -43,7 +43,7 @@ export async function gemini(env, { prompt, media = [], schema = null, temperatu
 // a slow call is not retried (a second slow call would only add delay). Always model GEMINI_MODEL.
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 async function callGemini(env, body, timeoutMs) {
-  const model = env.GEMINI_MODEL || 'gemini-3.8-flash';
+  const model = env.GEMINI_MODEL || 'gemini-4-hydrogen';
   const started = Date.now();
   let last;
   for (let attempt = 0; attempt < 2; attempt++) {

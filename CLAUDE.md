@@ -45,7 +45,7 @@ A private Telegram assistant in Uzbek or Russian. Roles: `OWNER_ID` is the maint
 
 The person now working on it wants it cheap and minimal:
 - No VPS.
-- One Cloudflare Worker, D1, and Gemini 3.8 Flash on a billed key.
+- One Cloudflare Worker, D1, and Gemini 4 Hydrogen on a prepaid key.
 - The real thing, not mock-ups or simulators.
 
 They prefer short, direct answers.
@@ -113,7 +113,7 @@ any open state -> cancelled
 ## How to work on it (everything below is already set up and live)
 
 1. `cd trip-bot && npm install`. Deploy with `npx wrangler deploy` (needs `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` in the environment). Secrets already set on the Worker: `TELEGRAM_TOKEN`, `GEMINI_API_KEY`, `WEBHOOK_SECRET`, `PASSPORT_KEY`, `TRAVELPAYOUTS_TOKEN`. Never commit them.
-2. `GEMINI_MODEL` is `gemini-3.8-flash`, always (user's choice; no cheaper fallback).
+2. `GEMINI_MODEL` is `gemini-4-hydrogen` (user's choice, since 2026-12-16; before that `gemini-3.8-flash`). No fallback model.
 3. Before deploying a change: `npm test` (must pass), and `npm run eval` when a Gemini prompt changed (keep ≥95%).
 4. Database changes: add them to `schema.sql` and apply the same `CREATE TABLE` / `ALTER TABLE ADD COLUMN` to the live D1 through the Cloudflare connector.
 5. `/setup?key=<WEBHOOK_SECRET>` resets the webhook and the default command menus (only needed for a new bot token).
@@ -123,11 +123,11 @@ any open state -> cancelled
 ## Testing
 
 - `npm test`: 314 checks over every flow (including races, stale buttons, overlapping cron runs); every message is validated against Telegram's rules (`test/telegram-rules.mjs`).
-- `npm run eval`: 80 real messages (many from actual use) against the real Gemini; every routing case gets a small calendar as context, as in real use. Must stay at 95%+ before deploying a prompt change. Last run (2026-12-16): 80/80, slowest call 8 s (usually 2-6 s). The router and `parseRequest` use low thinking; `readCalendar` uses a thinking budget of 1024 (at "low" it sometimes thought for 40 s on a Word file).
+- `npm run eval`: 80 real messages (many from actual use) against the real Gemini; every routing case gets a small calendar as context, as in real use. Must stay at 95%+ before deploying a prompt change. Last run (2026-12-16, on `gemini-3.8-flash`): 80/80, slowest call 8 s (usually 2-6 s). **Not yet run on `gemini-4-hydrogen`** (it costs 80 calls; ask the user first). The router and `parseRequest` use low thinking; `readCalendar` uses a thinking budget of 1024 (at "low" it sometimes thought for 40 s on a Word file).
 - `node test/e2e.mjs <assets-dir> <out-dir> [sections]`: the whole product with the real Gemini: `start, trip, intake, secretary, calendar, change, edits, files, ticket, words, ru, people`. Fares are stubs shaped like the real API (the token is only on the Worker; the daily self-check covers the live fares). With `TG_REAL=1` every message is really sent to `OWNER_ID` (silently, deleted at once), so Telegram itself accepts or rejects it. Writes `transcript*.html` that looks like the phone chat: read it.
 - `SCENARIO=search npm run test:live -- <voice-dir> <report.md>`: real searches (Istanbul by voice, Guangzhou with flexible dates); last run: both found real options in ~40 s and completed.
-- `npm run test:live -- <voice-dir> <report.md>`: real Gemini 3.8 Flash on a full day of use (voice notes, PDF, Uzbek and Russian). Last run: all steps worked, slowest 19.7 s, no rule violations.
-- Timing: Gemini 3.8 Flash takes 3-25 s per call (letters and the mock agent's offers are the slow ones). The webhook works up to 25 s before answering Telegram, then up to ~30 s more in `waitUntil`; Gemini calls time out at 25 s (router, parsing), 40 s (letters, translation, agent options) or 45 s (mock agent, cron); they retry once only on a quick 429/5xx.
+- `npm run test:live -- <voice-dir> <report.md>`: real Gemini on a full day of use (voice notes, PDF, Uzbek and Russian). Last run (on 3.8 Flash): all steps worked, slowest 19.7 s, no rule violations.
+- Timing (measured on 3.8 Flash; Hydrogen answered the five request shapes in 1.4-7.3 s): 3-25 s per call (letters and the mock agent's offers are the slow ones). The webhook works up to 25 s before answering Telegram, then up to ~30 s more in `waitUntil`; Gemini calls time out at 25 s (router, parsing), 40 s (letters, translation, agent options) or 45 s (mock agent, cron); they retry once only on a quick 429/5xx.
 
 ## Untested against the real services
 
