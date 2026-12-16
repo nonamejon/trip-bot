@@ -249,8 +249,8 @@ export const AL = (env) => A[agentLang(env)];
 // ======================= sections: My trips and Personal secretary =======================
 
 Object.assign(O.uz, {
-  help: 'Assalomu alaykum! Men sizning yordamchingizman. Ikki boʻlim bor:\n\n✈️ <b>Mening safarlarim</b> — turagent bilan aloqa, marshrutlar, bronlar, hujjatlar.\n🗂 <b>Shaxsiy kotib</b> — taqvim, eslatmalar, tarjimalar, xatlar.\n\nTugmalarni bosing yoki shunchaki yozing yoki ovozli xabar yuboring — oʻzbek, rus yoki ingliz tilida. Masalan:\n• «Istanbulga 12–15-noyabr, ertalabki reys»\n• «Ertaga 15:00 da Hilton’da uchrashuv»\n• «Har kuni 8 da dori ichishni eslat»\n• «Bu matnni rus tiliga tarjima qil: …»\n• «Elchixonaga viza boʻyicha xat yoz»\n\n/today — bugungi rejalar · /reminders — eslatmalar\n/passport — pasport (shifrlangan) · /uz · /ru — til',
-  kbTrips: '✈️ Mening safarlarim', kbSec: '🗂 Shaxsiy kotib',
+  help: '<b>Assalomu alaykum!</b>\nMen sizning shaxsiy yordamchingizman.\n\n✈️ <b>Mening safarlarim</b>\nTuragent bilan aloqa, marshrutlar, bronlar, hujjatlar\n\n🗂 <b>Shaxsiy kotib</b>\nTaqvim, eslatmalar, tarjimalar, xatlar\n\nPastdagi tugmani bosing, yozing yoki ovozli xabar yuboring — oʻzbek, rus yoki ingliz tilida. Masalan:\n<blockquote>• Istanbulga 12–15-noyabr, ertalabki reys\n• Ertaga 15:00 da Hilton’da uchrashuv\n• Har kuni 8 da dori ichishni eslat\n• Bu matnni rus tiliga tarjima qil: …\n• Elchixonaga viza boʻyicha xat yoz</blockquote>\n/today — bugungi rejalar\n/reminders — eslatmalar\n/passport — pasport (shifrlangan)\n/uz · /ru — til',
+  kbTrips: '✈️ Safarlarim', kbSec: '🗂 Kotib',
   tripsTitle: '✈️ <b>Mening safarlarim</b>',
   tripsHint: 'Yangi safar uchun qayerga va qachon borishingizni yozing yoki ovozli xabar yuboring.',
   btnNewTrip: '➕ Yangi safar', btnAllTrips: '📋 Barcha safarlar', btnCurrentTrip: '🔎 Joriy safar',
@@ -265,7 +265,7 @@ Object.assign(O.uz, {
   noFlightTime: 'Reys vaqti topilmadi, shuning uchun eslatmalar qoʻyilmadi. «🕒 Reys vaqtini kiritish» tugmasi orqali qoʻshishingiz mumkin.',
 
   secTitle: '🗂 <b>Shaxsiy kotib</b>',
-  secHint: 'Tugmani bosing yoki oddiy soʻz bilan yozing, masalan:\n• «Ertaga 15:00 da Hilton’da investorlar bilan uchrashuv»\n• «Har kuni ertalab 8 da dori ichishni eslat»\n• «Ushbu matnni rus tiliga tarjima qil: …» yoki hujjat rasmini yuboring\n• «Germaniya elchixonasiga viza boʻyicha xat yoz»',
+  secHint: 'Tugmani bosing yoki oddiy soʻz bilan yozing, masalan:\n<blockquote>• Ertaga 15:00 da Hilton’da investorlar bilan uchrashuv\n• Har kuni ertalab 8 da dori ichishni eslat\n• Ushbu matnni rus tiliga tarjima qil: … (yoki hujjat rasmini yuboring)\n• Germaniya elchixonasiga viza boʻyicha xat yoz</blockquote>',
   btnToday: '📅 Bugun', btnTomorrow: '📅 Ertaga', btnWeek: '📆 Hafta', btnReminders: '⏰ Eslatmalar',
   btnTranslate: '🌐 Tarjima', btnLetter: '✉️ Xat yozish', btnCalLink: '📲 Telefon kalendariga ulash',
   today: 'Bugun', tomorrow: 'Ertaga',
@@ -305,8 +305,8 @@ Object.assign(O.uz, {
 });
 
 Object.assign(O.ru, {
-  help: 'Здравствуйте! Я ваш помощник. Есть два раздела:\n\n✈️ <b>Мои поездки</b> — связь с турагентом, маршруты, брони, документы.\n🗂 <b>Личный секретарь</b> — календарь, напоминания, переводы, письма.\n\nНажимайте кнопки или просто пишите и отправляйте голосовые — на узбекском, русском или английском. Например:\n• «Стамбул, 12–15 ноября, утренний рейс»\n• «Завтра в 15:00 встреча в Hilton»\n• «Напоминай каждый день в 8 выпить лекарство»\n• «Переведи на узбекский: …»\n• «Напиши письмо в посольство насчёт визы»\n\n/today — планы на сегодня · /reminders — напоминания\n/passport — паспорт (зашифрован) · /uz · /ru — язык',
-  kbTrips: '✈️ Мои поездки', kbSec: '🗂 Личный секретарь',
+  help: '<b>Здравствуйте!</b>\nЯ ваш личный помощник.\n\n✈️ <b>Мои поездки</b>\nСвязь с турагентом, маршруты, брони, документы\n\n🗂 <b>Личный секретарь</b>\nКалендарь, напоминания, переводы, письма\n\nНажмите кнопку внизу, напишите или отправьте голосовое — на узбекском, русском или английском. Например:\n<blockquote>• Стамбул, 12–15 ноября, утренний рейс\n• Завтра в 15:00 встреча в Hilton\n• Напоминай каждый день в 8 выпить лекарство\n• Переведи на узбекский: …\n• Напиши письмо в посольство насчёт визы</blockquote>\n/today — планы на сегодня\n/reminders — напоминания\n/passport — паспорт (зашифрован)\n/uz · /ru — язык',
+  kbTrips: '✈️ Поездки', kbSec: '🗂 Секретарь',
   tripsTitle: '✈️ <b>Мои поездки</b>',
   tripsHint: 'Для новой поездки напишите или скажите голосом, куда и когда вам нужно.',
   btnNewTrip: '➕ Новая поездка', btnAllTrips: '📋 Все поездки', btnCurrentTrip: '🔎 Текущая поездка',
@@ -321,7 +321,7 @@ Object.assign(O.ru, {
   noFlightTime: 'Время рейса не найдено, поэтому напоминания не установлены. Его можно указать кнопкой «🕒 Указать время рейса».',
 
   secTitle: '🗂 <b>Личный секретарь</b>',
-  secHint: 'Нажмите кнопку или напишите своими словами, например:\n• «Завтра в 15:00 встреча с инвесторами в Hilton»\n• «Напоминай каждый день в 8 утра выпить лекарство»\n• «Переведи на узбекский: …» или пришлите фото документа\n• «Напиши письмо в посольство Германии насчёт визы»',
+  secHint: 'Нажмите кнопку или напишите своими словами, например:\n<blockquote>• Завтра в 15:00 встреча с инвесторами в Hilton\n• Напоминай каждый день в 8 утра выпить лекарство\n• Переведи на узбекский: … (или пришлите фото документа)\n• Напиши письмо в посольство Германии насчёт визы</blockquote>',
   btnToday: '📅 Сегодня', btnTomorrow: '📅 Завтра', btnWeek: '📆 Неделя', btnReminders: '⏰ Напоминания',
   btnTranslate: '🌐 Перевод', btnLetter: '✉️ Написать письмо', btnCalLink: '📲 Подключить к календарю телефона',
   today: 'Сегодня', tomorrow: 'Завтра',
@@ -383,9 +383,17 @@ COMMANDS.ru.splice(0, COMMANDS.ru.length,
   { command: 'uz', description: '🇺🇿 Oʻzbek tili' },
   { command: 'ru', description: '🇷🇺 Русский язык' });
 
+// The bot's own page in Telegram: the text of an empty chat (before /start) and the line under its name.
+// Uzbek is the default; Russian for Russian-language apps. Set by /setup.
+export const ABOUT = {
+  uz: { description: 'Shaxsiy yordamchingiz.\n\n✈️ Safarlar: reys va mehmonxona qidirish, bronlar, hujjatlar\n🗂 Kotib: taqvim, eslatmalar, tarjimalar, xatlar\n\nOddiy soʻz yoki ovozli xabar bilan yozing — oʻzbek yoki rus tilida.', short_description: 'Shaxsiy yordamchi: safarlar, taqvim, eslatmalar, tarjimalar, xatlar' },
+  ru: { description: 'Ваш личный помощник.\n\n✈️ Поездки: поиск рейсов и отелей, брони, документы\n🗂 Секретарь: календарь, напоминания, переводы, письма\n\nПишите своими словами или голосом — на узбекском или русском.', short_description: 'Личный помощник: поездки, календарь, напоминания, переводы, письма' },
+};
+
 // Labels of the bottom keyboard in every language, to recognise a tap whatever language is set.
-export const KB_TRIPS = new Set(LANGS.map((l) => O[l].kbTrips));
-export const KB_SEC = new Set(LANGS.map((l) => O[l].kbSec));
+// (The longer labels are the ones used until 2026-12-16: a keyboard sent before then is still on people's screens.)
+export const KB_TRIPS = new Set([...LANGS.map((l) => O[l].kbTrips), '✈️ Mening safarlarim', '✈️ Мои поездки']);
+export const KB_SEC = new Set([...LANGS.map((l) => O[l].kbSec), '🗂 Shaxsiy kotib', '🗂 Личный секретарь']);
 
 // Trip request: what the bot asks for itself (not Gemini), from what is really missing.
 O.uz.askMissing = (list) => `Aniqlashtirib bering: ${list}.`;
@@ -445,13 +453,13 @@ Object.assign(O.ru, {
 
 // Search mode (no agent): texts that would otherwise mention the agent
 O.uz.search = {
-  help: O.uz.help.replace('turagent bilan aloqa, marshrutlar, bronlar, hujjatlar', 'reys va mehmonxona qidirish, marshrutlar, bronlar, hujjatlar'),
+  help: O.uz.help.replace('Turagent bilan aloqa, marshrutlar, bronlar, hujjatlar', 'Reys va mehmonxona qidirish, bronlar, hujjatlar'),
   passportHow: 'Bitta xabarda yuboring, masalan:\n<code>/passport AZIZBEK UBAYDULLAYEV, FA1234567, 2031-05-01 gacha amal qiladi</code>\nMen uni shifrlab saqlayman va xabaringizni chatdan oʻchiraman.',
   baggageByFare: 'tarifga koʻra (har bir variantda koʻrsatiladi)',
   askOptional: (list) => `Agar bilsangiz, yozing: ${list}. Bilmasangiz, shunday yuboravering.`,
 };
 O.ru.search = {
-  help: O.ru.help.replace('связь с турагентом, маршруты, брони, документы', 'поиск рейсов и отелей, маршруты, брони, документы'),
+  help: O.ru.help.replace('Связь с турагентом, маршруты, брони, документы', 'Поиск рейсов и отелей, брони, документы'),
   passportHow: 'Отправьте одним сообщением, например:\n<code>/passport AZIZBEK UBAYDULLAYEV, FA1234567, действителен до 2031-05-01</code>\nЯ сохраню его в зашифрованном виде и удалю ваше сообщение из чата.',
   baggageByFare: 'по тарифу (указан в каждом варианте)',
   askOptional: (list) => `Если знаете, напишите: ${list}. Если нет — отправляйте так.`,

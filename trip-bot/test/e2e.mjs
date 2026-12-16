@@ -148,10 +148,10 @@ function record(label, ms, calls, mine) {
   else html.push(`<div class="sys">${escH(label)}</div>`);
   let n = 0;
   for (const s of sent.slice(shown)) {
-    if (['answerCallbackQuery', 'editMessageReplyMarkup', 'sendChatAction', 'getFile', 'setMyCommands', 'deleteMessage'].includes(s.method)) continue;
+    if (['answerCallbackQuery', 'editMessageReplyMarkup', 'sendChatAction', 'getFile', 'setMyCommands', 'deleteMessage', 'getWebhookInfo', 'setWebhook'].includes(s.method)) continue;
     n++;
     const rm = typeof s.p.reply_markup === 'string' ? JSON.parse(s.p.reply_markup) : s.p.reply_markup;
-    const rows = (rm?.inline_keyboard || []).map((r) => `<div class="row">${r.map((b) => `<span class="btn${b.url ? ' url' : ''}" title="${escH(b.url || b.callback_data || '')}">${escH(b.text)}${b.url ? ' ↗' : ''}</span>`).join('')}</div>`).join('');
+    const rows = (rm?.inline_keyboard || []).map((r) => `<div class="row">${r.map((b) => `<span class="btn${b.url ? ' url' : ''}${b.style ? ' ' + b.style : ''}" title="${escH(b.url || b.callback_data || '')}">${escH(b.text)}${b.url ? ' ↗' : ''}</span>`).join('')}</div>`).join('');
     const kbd = (rm?.keyboard || []).map((r) => r.map((b) => `<span class="kbd">${escH(b.text)}</span>`).join('')).join('');
     const body = s.p.text != null ? String(s.p.text).replace(/\n/g, '<br>') : `<i>📎 ${escH(s.method)} ${escH(String(s.p.document || s.p.photo || s.p.from_chat_id || ''))}</i>${s.p.caption ? '<br>' + String(s.p.caption).replace(/\n/g, '<br>') : ''}`;
     const to = String(s.p.chat_id) === String(ME) ? '' : `<div class="to">to ${escH(s.p.chat_id)}</div>`;
@@ -463,7 +463,8 @@ h2{font-size:15px;background:#1f3a55;color:#fff;padding:6px 10px;border-radius:8
 .bot{background:#fff;margin:6px 40px 6px 0;padding:7px 10px;border-radius:12px 12px 12px 2px;word-wrap:break-word}
 .sys{text-align:center;color:#fff;font-size:12px;margin:8px 0;background:#5b7893;border-radius:10px;padding:2px 8px}
 .kb{margin-top:6px}.row{display:flex;gap:4px;margin-top:4px}.btn{flex:1;text-align:center;background:#dbe7f2;border-radius:6px;padding:6px 4px;font-size:13px;color:#1f5b93}
-.btn.url{background:#e8f0d8}.kbds{margin-top:6px}.kbd{display:inline-block;background:#eee;border-radius:6px;padding:4px 8px;margin:2px;font-size:12px}
+.btn.url{background:#e8f0d8}.btn.success{background:#31b545;color:#fff}.btn.danger{background:#e53935;color:#fff}.btn.primary{background:#3390ec;color:#fff}
+blockquote{margin:4px 0;padding:5px 9px 5px 10px;border-left:3px solid #3390ec;background:#e9f2fb;border-radius:5px}.kbds{margin-top:6px}.kbd{display:inline-block;background:#eee;border-radius:6px;padding:4px 8px;margin:2px;font-size:12px}
 .meta{font-size:10px;color:#9aa;text-align:right;margin-top:3px}.bad,.wrong{background:#ffd7d7;color:#900;padding:4px 8px;border-radius:6px;margin:4px 0;font-weight:600}
 .ok{background:#d9f5dd;color:#064;padding:3px 8px;border-radius:6px;margin:4px 0;font-size:12px}.to{font-size:10px;color:#a60}.tap{color:#1f5b93}
 a{color:#1f6fb5}pre,code{font:12px ui-monospace,monospace;white-space:pre-wrap;word-break:break-all}`;

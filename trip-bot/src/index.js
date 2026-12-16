@@ -6,7 +6,7 @@
 //                          the daily self-check (health.js)
 
 import { run, all, esc, strings, isUser, loadMembers, dshort, logChat, logEvent } from './util.js';
-import { COMMANDS, STRANGER, AL, O } from './i18n.js';
+import { COMMANDS, STRANGER, AL, O, ABOUT } from './i18n.js';
 import { fetchFares, buildOptions } from './aviasales.js';
 import { tg, send } from './telegram.js';
 import { handleOwnerMessage, handleCallback, handleAgentMessage, runChecks, reportError, notifyStranger, acceptInvite } from './flow.js';
@@ -70,6 +70,12 @@ export default {
       // Default menu in Uzbek, Russian for Russian-language Telegram apps; after /uz or /ru each chat gets its own.
       await tg(env, 'setMyCommands', { commands: COMMANDS.uz });
       await tg(env, 'setMyCommands', { commands: COMMANDS.ru, language_code: 'ru' });
+      // The bot's page: what an empty chat shows and the line under its name. (The picture is assets/avatar.jpg, set once
+      // with setMyProfilePhoto; see README.)
+      for (const [lang, code] of [['uz', ''], ['ru', 'ru']]) {
+        await tg(env, 'setMyDescription', { description: ABOUT[lang].description, language_code: code });
+        await tg(env, 'setMyShortDescription', { short_description: ABOUT[lang].short_description, language_code: code });
+      }
       const me = await tg(env, 'getMe');
       return Response.json({ webhook_set: hook, bot: '@' + me.username, agent_mode: agentMode(env) });
     }

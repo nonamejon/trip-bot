@@ -117,7 +117,7 @@ export async function changeEvent(env, uid, chat, L, lang, r) {
   }
   const e = found[0];
   if (move) return moveEvent(env, uid, chat, L, lang, e, to);
-  await send(env, chat, `${L.eventDeleteAsk}\n\n${eventLine(env, L, lang, e)}`, kb([[[L.btnDelete, `xd:${e.id}`], [L.btnKeep, 'xn']]]));
+  await send(env, chat, `${L.eventDeleteAsk}\n\n${eventLine(env, L, lang, e)}`, kb([[[L.btnDelete, `xd:${e.id}`, 'danger'], [L.btnKeep, 'xn']]]));
   return true;
 }
 

@@ -56,7 +56,15 @@ export async function whileTyping(env, chatId, fn) {
 }
 
 // Inline keyboard: rows of [label, callback_data]; a value starting with http(s):// makes a link button.
-export const kb = (rows) => ({ reply_markup: { inline_keyboard: rows.map((r) => r.map(([text, data]) => (/^https?:\/\//.test(data) ? { text, url: data } : { text, callback_data: data }))) } });
+// Colours (apps from February 2026; older apps draw the same buttons plain): green = go ahead, red = cancel, set here
+// by what the button does (the start of its callback data). A third item sets it by hand: 'primary' (blue, the
+// recommended choice), 'success', 'danger', or '' for none.
+const STYLE = { ap: 'success', bk: 'success', ci: 'success', rd: 'success', ma: 'success', sr: 'primary', cx: 'danger', tx: 'danger', cy: 'danger' };
+export const kb = (rows) => ({ reply_markup: { inline_keyboard: rows.map((r) => r.map(([text, data, style]) => {
+  if (/^https?:\/\//.test(data)) return { text, url: data };
+  const s = style ?? STYLE[String(data).split(':')[0]];
+  return { text, callback_data: data, ...(s ? { style: s } : {}) };
+})) } });
 
 // Bottom keyboard that stays under the chat: rows of labels.
 export const replyKb = (rows) => ({ reply_markup: { keyboard: rows.map((r) => r.map((text) => ({ text }))), resize_keyboard: true, is_persistent: true } });
@@ -70,6 +78,7 @@ export async function sendLong(env, chatId, text, extra = {}) {
 }
 
 // Split at a line break, else a space, never inside an HTML tag or entity (&amp;) or between the two halves of an emoji.
+// A block left open at the cut (a quote, bold) is closed there and opened again in the next part.
 export function splitText(text, limit) {
   const parts = [];
   let rest = text;
@@ -84,9 +93,19 @@ export function splitText(text, limit) {
     const c = rest.charCodeAt(cut - 1);
     if (c >= 0xd800 && c <= 0xdbff) cut--;
     if (cut <= 0) cut = limit;
-    parts.push(rest.slice(0, cut).replace(/\s+$/, ''));
-    rest = rest.slice(cut).replace(/^\n/, '');
+    const open = openTags(rest.slice(0, cut));
+    parts.push(rest.slice(0, cut).replace(/\s+$/, '') + open.map((t) => `</${t.name}>`).reverse().join(''));
+    rest = open.map((t) => t.tag).join('') + rest.slice(cut).replace(/^\n/, '');
   }
   if (rest.trim() || !parts.length) parts.push(rest);
   return parts;
+}
+
+// The tags still open at the end of a piece of HTML, outermost first.
+function openTags(html) {
+  const stack = [];
+  for (const m of html.matchAll(/<(\/?)([a-z-]+)(?:\s[^<>]*)?>/g)) {
+    if (m[1]) { const i = stack.map((t) => t.name).lastIndexOf(m[2]); if (i >= 0) stack.splice(i); } else stack.push({ name: m[2], tag: m[0] });
+  }
+  return stack;
 }

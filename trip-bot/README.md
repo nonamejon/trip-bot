@@ -1,6 +1,6 @@
 # Trip bot
 
-Two sections: **✈️ Mening safarlarim** (flight and hotel search, routes, bookings, documents) and **🗂 Shaxsiy kotib** (calendar, reminders, translations, letters). Uzbek or Russian.
+Two sections: **✈️ Safarlarim** (flight and hotel search, routes, bookings, documents) and **🗂 Kotib** (calendar, reminders, translations, letters). Uzbek or Russian.
 
 A private Telegram assistant for an executive (Azizbek) and a few people the owner gives access to. He sends a message or voice note ("Istanbul, 12 to 15 Nov, morning flight"), approves a request card, and gets three real options with Aviasales and Booking.com links; after booking, the bot keeps his ticket, a calendar file and flight reminders.
 

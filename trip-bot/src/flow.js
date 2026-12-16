@@ -102,37 +102,45 @@ export function templateText(env, t) {
   ].filter(Boolean).join('\n');
 }
 
+// A block of lines drawn as a card (Telegram's quote block: tinted, with a coloured edge). Works in every app.
+const card = (lines) => `<blockquote>${lines.filter((x) => x != null && x !== '').join('\n')}</blockquote>`;
+
 // The request card. Missing required items show ❓ (the bot asks for them under the card).
 function draftText(L, lang, t) {
-  const f = t.fields, n = nights(f.date_from, f.date_to), Q = '❓';
+  const f = t.fields, Q = '❓';
   return [
-    `<b>${L.checkTitle}</b> · ${t.code}`, '',
-    `${L.route}: ${esc(f.origin || L.origin)} → ${f.destination ? esc(f.destination) : Q}`,
-    `${L.dates}: ${esc(datesLine(L, f, lang, f.date_flex ? '—' : Q))}`,
-    `${L.travelers}: ${f.travelers ? esc(f.travelers) : Q}${f.traveler_names ? ` (${esc(f.traveler_names)})` : ''}`,
-    `${L.flight}: ${esc(f.flight_pref || L.noPref)}`,
-    `${L.baggage}: ${f.baggage ? esc(f.baggage) : L.baggageByFare}`,
-    `${L.hotel}: ${esc(f.hotel || L.noPref)}`,
-    `${L.budget}: ${esc(f.budget || L.notSet)}`,
-    f.notes ? `${L.notes}: ${esc(f.notes)}` : null, '',
+    `<b>${L.checkTitle}</b> · ${t.code}`,
+    card([
+      `📍 ${L.route}: ${esc(f.origin || L.origin)} → ${f.destination ? esc(f.destination) : Q}`,
+      `📅 ${L.dates}: ${esc(datesLine(L, f, lang, f.date_flex ? '—' : Q))}`,
+      `👤 ${L.travelers}: ${f.travelers ? esc(f.travelers) : Q}${f.traveler_names ? ` (${esc(f.traveler_names)})` : ''}`,
+      `✈️ ${L.flight}: ${esc(f.flight_pref || L.noPref)}`,
+      `🧳 ${L.baggage}: ${f.baggage ? esc(f.baggage) : L.baggageByFare}`,
+      `🏨 ${L.hotel}: ${esc(f.hotel || L.noPref)}`,
+      `💰 ${L.budget}: ${esc(f.budget || L.notSet)}`,
+      f.notes ? `📝 ${L.notes}: ${esc(f.notes)}` : null,
+    ]),
     L.passportNote ? `<i>${L.passportNote}</i>` : null,
   ].filter((x) => x !== null).join('\n');
 }
+
+// The title of one option: "⭐ 2-variant · 161 USD" in bold, then "tavsiya etiladi" when it is the recommended one.
+const optionHead = (L, lang, o, best, extra = '') => `<b>${best ? '⭐ ' : ''}${esc(o.label)} · ${esc(money(o, lang))}</b>${extra}${best ? ` · <u>${L.recommended}</u>` : ''}`;
 
 function compareText(env, L, lang, t) {
   const out = [`<b>${L.nOptions(t.offers.length)} · ${esc(t.fields.destination)}</b> · ${t.code}`];
   if (t.fields.offers_note) out.push('', `ℹ️ <i>${esc(t.fields.offers_note)}</i>`);
   if (t.offers.some((o) => o.src === 'aviasales')) return compareRealText(env, L, lang, t, out);
   t.offers.forEach((o, i) => {
-    out.push('', `<b>${esc(o.label)}</b> · ${esc(money(o, lang))}${priceSplit(L, o)}${i === t.recommended ? ` · <u>${L.recommended}</u>` : ''}`,
-      `${L.flight}: ${esc([o.airline, o.outbound, o.stops].filter(Boolean).join(' · ') || L.notStated)}`,
-      o.return ? `${L.back}: ${esc(o.return)}` : null,
-      `${L.hotel}: ${esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.notStated)}`,
-      o.baggage ? `${L.baggage}: ${esc(o.baggage)}` : null,
-      `${L.cancellation}: ${esc(refundWord(o.refund, lang))}${o.refund_note ? ` (${esc(o.refund_note)})` : ''}`,
-      linksLine(env, L, t, o));
+    out.push(card([optionHead(L, lang, o, i === t.recommended, priceSplit(L, o)),
+      `✈️ ${L.flight}: ${esc([o.airline, o.outbound, o.stops].filter(Boolean).join(' · ') || L.notStated)}`,
+      o.return ? `🛬 ${L.back}: ${esc(o.return)}` : null,
+      `🏨 ${L.hotel}: ${esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.notStated)}`,
+      o.baggage ? `🧳 ${L.baggage}: ${esc(o.baggage)}` : null,
+      `↩️ ${L.cancellation}: ${esc(refundWord(o.refund, lang))}${o.refund_note ? ` (${esc(o.refund_note)})` : ''}`,
+      linksLine(env, L, t, o)]));
   });
-  if (t.recommended != null && t.reason && t.offers[t.recommended]) out.push('', `<i>${L.why(esc(t.offers[t.recommended].label))}: ${esc(t.reason)}</i>`);
+  if (t.recommended != null && t.reason && t.offers[t.recommended]) out.push(`<i>${L.why(esc(t.offers[t.recommended].label))}: ${esc(t.reason)}</i>`);
   if (t.offers.some((o) => o.flight_link || o.date_out)) out.push('', `<i>${t.fields.price_source === 'aviasales' ? L.pricesAviasales : L.pricesApprox}</i>`);
   return out.filter((x) => x !== null).join('\n');
 }
@@ -142,22 +150,22 @@ function compareText(env, L, lang, t) {
 function compareRealText(env, L, lang, t, out) {
   const f = t.fields, n = Number(f.travelers) || 1;
   t.offers.forEach((o, i) => {
-    out.push('', `<b>${esc(o.label)}</b> · ${esc(money(o, lang))}${n > 1 ? ` (${L.forPeople(n)})` : ''}${i === t.recommended ? ` · <u>${L.recommended}</u>` : ''}`,
+    out.push(card([optionHead(L, lang, o, i === t.recommended, n > 1 ? ` (${L.forPeople(n)})` : ''),
       `✈️ ${esc([o.airline, o.stops].filter(Boolean).join(' · '))}`,
-      `${L.out}: ${esc(o.outbound)}`,
-      o.return ? `${L.back}: ${esc(o.return)}` : null,
-      linksLine(env, L, t, o));
+      `🛫 ${L.out}: ${esc(o.outbound)}`,
+      o.return ? `🛬 ${L.back}: ${esc(o.return)}` : null,
+      linksLine(env, L, t, o)]));
   });
-  if (t.recommended != null && t.reason && t.offers[t.recommended]) out.push('', `<i>${L.why(esc(t.offers[t.recommended].label))}: ${esc(t.reason)}</i>`);
+  if (t.recommended != null && t.reason && t.offers[t.recommended]) out.push(`<i>${L.why(esc(t.offers[t.recommended].label))}: ${esc(t.reason)}</i>`);
   const h = f.hotels;
   if (h && h.checkin && h.checkout) {
     const span = { date_out: h.checkin, date_back: h.checkout };
     const link = (label, stars) => `<a href="${href(bookingComUrl(f, span, { stars }))}">${label}</a>`;
-    out.push('', L.hotelsTitle(`${dshort(h.checkin, lang)} – ${dshort(h.checkout, lang)}`, esc(f.area_en || f.destination_en || f.destination || '')),
-      `🔗 ${link('5★', 5)} · ${link('4★', 4)} · ${link('3★', 3)} · ${link(L.hotelsAll, null)}`);
-    if (h.assumed) out.push(L.hotelOneNight);
+    out.push('', card([L.hotelsTitle(`${dshort(h.checkin, lang)} – ${dshort(h.checkout, lang)}`, esc(f.area_en || f.destination_en || f.destination || '')),
+      `🔗 ${link('5★', 5)} · ${link('4★', 4)} · ${link('3★', 3)} · ${link(L.hotelsAll, null)}`,
+      h.assumed ? L.hotelOneNight : null]));
   } else if (f.hotel_hint) out.push('', L.hotelNeedsDates);
-  out.push('', `<i>${L.pricesAviasales} ${L.fareTerms}</i>`);
+  out.push(`<i>${L.pricesAviasales} ${L.fareTerms}</i>`);
   return out.filter((x) => x !== null).join('\n');
 }
 
@@ -204,13 +212,15 @@ async function tripText(env, L, lang, t) {
   const o = t.offers[t.chosen] || {}, f = t.fields;
   const rem = await all(env, 'SELECT * FROM reminders WHERE trip_id = ? ORDER BY due_at', t.id);
   return [
-    `<b>${L.booked}: ${esc(f.origin || L.origin)} → ${esc(f.destination || '?')}</b> · ${t.code}`, '',
-    // Options built from the fares already start with the date ("5-yanvar, 04:20 ..."); do not print it twice.
-    `${L.out}: ${o.src === 'aviasales' && o.outbound ? '' : dshort(f.date_from, lang) + (o.outbound ? ' · ' : '')}${o.outbound ? esc(o.outbound) : ''}${o.airline ? ' · ' + esc(o.airline) : ''}`,
-    ...(o.return || f.date_to ? [`${L.back}: ${o.return ? esc(o.return) : dshort(f.date_to, lang)}`] : []),
-    // Search mode: he books the hotel himself and the fare terms are on Aviasales, so nothing is claimed about them.
-    ...(o.hotel || !isSearch(env) ? [`${L.hotel}: ${esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.seeVoucher)}`] : []),
-    ...(o.total_price != null || !isSearch(env) ? [`${L.total}: ${esc(money(o, lang))}${o.refund && o.refund !== 'unknown' ? ' · ' + esc(refundWord(o.refund, lang)) : ''}`] : []), '',
+    `<b>${L.booked}: ${esc(f.origin || L.origin)} → ${esc(f.destination || '?')}</b> · ${t.code}`,
+    card([
+      // Options built from the fares already start with the date ("5-yanvar, 04:20 ..."); do not print it twice.
+      `🛫 ${L.out}: ${o.src === 'aviasales' && o.outbound ? '' : dshort(f.date_from, lang) + (o.outbound ? ' · ' : '')}${o.outbound ? esc(o.outbound) : ''}${o.airline ? ' · ' + esc(o.airline) : ''}`,
+      o.return || f.date_to ? `🛬 ${L.back}: ${o.return ? esc(o.return) : dshort(f.date_to, lang)}` : null,
+      // Search mode: he books the hotel himself and the fare terms are on Aviasales, so nothing is claimed about them.
+      o.hotel || !isSearch(env) ? `🏨 ${L.hotel}: ${esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.seeVoucher)}` : null,
+      o.total_price != null || !isSearch(env) ? `💰 ${L.total}: ${esc(money(o, lang))}${o.refund && o.refund !== 'unknown' ? ' · ' + esc(refundWord(o.refund, lang)) : ''}` : null,
+    ]),
     rem.length ? `${L.reminders}:\n` + rem.map((r) => `· ${{ checkin: L.remCheckin, leave: L.remLeave, checkin_back: L.remCheckinBack, leave_back: L.remLeaveBack }[r.type] || r.type}: ${fmtLocal(env, r.due_at, lang)}`).join('\n')
       : L.noFlightTime,
   ].join('\n');
@@ -359,10 +369,15 @@ export async function handleOwnerMessage(env, msg) {
       // His ticket / booking / boarding pass: keep it, read the real flights, set reminders from them.
       const file = msg.document || msg.photo?.[msg.photo.length - 1];
       if (!file) return send(env, chat, esc(r.reply || L.chatFallback), mainKb(L));
-      let tk = null;
-      if (media.length) {
-        try { tk = await whileTyping(env, chat, () => parseTicket(env, media, lang)); } catch (e) { await reportError(env, e, 'parseTicket'); }
+      // Gemini now and then reads a clear ticket as "no flights" (once in a full run; 30 of 30 right when repeated):
+      // a reading without flights, or one that failed, is done once more, if the first was quick enough.
+      let tk = null, failed = null;
+      const hasLegs = (x) => !!(x?.is_ticket && (x.flights || []).some((f) => isDateTime(f.departure_local)));
+      for (let i = 0, t0 = Date.now(); media.length && i < 2 && !hasLegs(tk) && (i === 0 || Date.now() - t0 < 20000); i++) {
+        if (i) await logEvent(env, 'bot', 'parse_again', null, 'ticket');
+        try { const x = await whileTyping(env, chat, () => parseTicket(env, media, lang)); if (!tk || hasLegs(x)) tk = x; failed = null; } catch (e) { failed = tk ? null : e; }
       }
+      if (failed) { await reportError(env, failed, 'parseTicket'); return send(env, chat, L.readFail); }
       const legs = (tk?.is_ticket && tk.flights || []).filter((x) => isDateTime(x.departure_local));
       let td = await tripForTicket(env, uid, legs);
       if (!td && tk?.is_ticket && tk.flights?.some((x) => isDateTime(x.departure_local))) td = await tripFromTicket(env, uid, tk, L); // booked elsewhere
@@ -518,13 +533,13 @@ async function tripCard(env, chat, L, lang, t) {
   if (f.date_from || f.date_flex) lines.push(`🗓 ${esc(datesLine(L, f, lang, '—'))}`);
   if (f.travelers) lines.push(`👤 ${L.travelers}: ${esc(f.travelers)}${f.traveler_names ? ` (${esc(f.traveler_names)})` : ''}`);
   if (o) {
-    lines.push('', `<b>${L.bookingTitle}: ${esc(o.label)}</b> · ${esc(money(o, lang))}`,
-      `${L.flight}: ${esc([o.airline, o.outbound, o.stops].filter(Boolean).join(' · ') || L.notStated)}`);
-    if (o.return) lines.push(`${L.back}: ${esc(o.return)}`);
     const known = o.src !== 'aviasales' && !isSearch(env); // without an agent nobody states a hotel or refund terms: no empty lines
-    if (o.hotel || known) lines.push(`${L.hotel}: ${esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.notStated)}`);
-    if (o.baggage) lines.push(`${L.baggage}: ${esc(o.baggage)}`);
-    if (known || (o.refund && o.refund !== 'unknown')) lines.push(`${L.cancellation}: ${esc(refundWord(o.refund, lang))}${o.refund_note ? ` (${esc(o.refund_note)})` : ''}`);
+    lines.push(card([`<b>${L.bookingTitle}: ${esc(o.label)} · ${esc(money(o, lang))}</b>`,
+      `✈️ ${L.flight}: ${esc([o.airline, o.outbound, o.stops].filter(Boolean).join(' · ') || L.notStated)}`,
+      o.return ? `🛬 ${L.back}: ${esc(o.return)}` : null,
+      o.hotel || known ? `🏨 ${L.hotel}: ${esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.notStated)}` : null,
+      o.baggage ? `🧳 ${L.baggage}: ${esc(o.baggage)}` : null,
+      known || (o.refund && o.refund !== 'unknown') ? `↩️ ${L.cancellation}: ${esc(refundWord(o.refund, lang))}${o.refund_note ? ` (${esc(o.refund_note)})` : ''}` : null]));
   }
   if (t.flight_at) lines.push(`🛫 ${fmtLocal(env, t.flight_at, lang)}`);
   if (t.status === 'sent' && t.due_at && !isSearch(env)) lines.push('', L.agentDue(fmtLocal(env, t.due_at, lang)));
@@ -544,7 +559,7 @@ async function tripCard(env, chat, L, lang, t) {
 }
 
 function offersMessage(env, t, L, lang) {
-  const rows = t.offers.map((o, i) => [[`${i === t.recommended ? '★ ' : ''}${o.label} · ${money(o, lang)}`, `ch:${t.id}:${i}:${offersVer(t)}`]]);
+  const rows = t.offers.map((o, i) => [[`${i === t.recommended ? '★ ' : ''}${o.label} · ${money(o, lang)}`, `ch:${t.id}:${i}:${offersVer(t)}`, i === t.recommended ? 'primary' : '']]);
   rows.push([[L.btnOther, `ot:${t.id}`]]);
   return send(env, t.owner_id, compareText(env, L, lang, t), kb(rows));
 }

@@ -40,7 +40,7 @@ const faresQueries = [];
 const fixture = (name) => new Uint8Array(fs.readFileSync(new URL('./fixtures/' + name, import.meta.url)));
 const fakeFiles = { DOCX1: fixture('plan.docx'), XLSX1: fixture('plan.xlsx'), PPTX1: fixture('plan.pptx'), BIG1: new Uint8Array(2500000).fill(7) };
 let tgGone = false, lastGeminiText = '', faresDown = false, anyDateFares = false, cheapNear = false;
-let dupOffers = false, ticketTz = false, parijReads = 0, parijBlind = false;
+let dupOffers = false, ticketTz = false, parijReads = 0, parijBlind = false, ticketMisses = 0;
 let lastGeminiMime = null, lastParsePrompt = '', lastSearchPrompt = '', failSearch = 0, lastFaresQuery = null;
 let ticketDepart = '2026-11-12T09:15', ticketBack = '2026-11-15T21:05';
 let msgId = 100, offersRound = 0, failNextGemini = false;
@@ -62,7 +62,7 @@ globalThis.fetch = async (url, init = {}) => {
     let out;
     if (prompt.startsWith('Read the attached document')) {
       geminiCalls.push('parseTicket');
-      out = { is_ticket: true, booking_ref: 'ABC123', flights: [
+      out = ticketMisses-- > 0 ? { is_ticket: false, flights: [] } : { is_ticket: true, booking_ref: 'ABC123', flights: [
         { flight_number: 'TK 371', airline: 'Turkish Airlines', from_city: 'Toshkent', from_iata: 'TAS', to_city: 'Istanbul', to_iata: 'IST', departure_local: ticketDepart, arrival_local: ticketDepart.slice(0, 11) + '12:30' },
         { flight_number: 'TK 370', airline: 'Turkish Airlines', from_city: 'Istanbul', from_iata: 'IST', to_city: 'Toshkent', to_iata: 'TAS', departure_local: ticketBack, arrival_local: null, departure_tz: ticketTz ? 'Europe/Istanbul' : null },
       ] };
@@ -297,7 +297,8 @@ assert(lastKb().includes('lg:uz') && lastKb().includes('🇷🇺'), '/start asks
 await tap('lg:uz'); show('picked Uzbek');
 assert(sqlite.prepare('SELECT lang FROM prefs WHERE telegram_id = 111').get()?.lang === 'uz', 'language saved');
 assert(sent.some((x) => x.method === 'setMyCommands' && x.p.scope?.chat_id === 111 && x.p.commands[0].description === 'Asosiy menyu'), 'command menu set to Uzbek for this chat');
-assert(lastKb().includes('✈️ Mening safarlarim') && lastKb().includes('🗂 Shaxsiy kotib'), 'bottom keyboard shows the two sections');
+assert(lastKb().includes('"✈️ Safarlarim"') && lastKb().includes('"🗂 Kotib"'), 'bottom keyboard shows the two sections, with labels short enough for a narrow screen');
+assert(lastText().includes('<b>Assalomu alaykum!</b>') && /<blockquote>• Istanbulga[\s\S]*<\/blockquote>\n\/today — bugungi rejalar\n\/reminders/.test(lastText()), 'welcome: a heading, the examples as one block, one command per line');
 await say('/passport AZIZBEK UBAYDULLAYEV, FA1234567, valid until 2031-05-01'); show('/passport');
 const trav = sqlite.prepare('SELECT passport_enc FROM travelers').get();
 assert(trav.passport_enc.startsWith('v1:') && !trav.passport_enc.includes('FA1234567'), 'passport stored encrypted');
@@ -321,6 +322,11 @@ await update({ message: { message_id: ++msgId, from: owner, chat: { id: 111, typ
 assert(audioCalls() === before + 1 && lastGeminiMime === 'video/mp4', 'round video message is read');
 assert(status().status === 'draft', 'still a draft after extra media');
 const tripId = status().id;
+{ // the look: the request is a card with one line per item; approve is green, cancel is red, edit has no colour
+  const btn = (d) => sent.filter((x) => x.method === 'sendMessage').at(-1).p.reply_markup.inline_keyboard.flat().find((b) => b.callback_data === d);
+  assert(/<blockquote>📍 [^\n]+\n📅 [^\n]+\n👤 [^\n]+\n✈️ [^\n]+\n🧳 [^\n]+\n🏨 [^\n]+\n💰 [^\n]+(\n📝 [^\n]+)?<\/blockquote>/.test(lastText()), 'the request card is one block with an icon per line');
+  assert(btn(`ap:${tripId}`).style === 'success' && btn(`cx:${tripId}`).style === 'danger' && !('style' in btn(`ed:${tripId}`)), 'approve is green, cancel is red, edit is plain');
+}
 
 await tap(`ap:${tripId}`); show('approve');
 assert(status().status === 'sent', 'approved -> sent');
@@ -348,7 +354,9 @@ NOW = Date.UTC(2026, 10, 16, 0, 0); await cron(); show('cron: trip over');
 assert(status().status === 'done', 'trip closed as done');
 
 // ---------- My trips section ----------
-await say('✈️ Mening safarlarim'); show('My trips (bottom keyboard)');
+await say('✈️ Safarlarim');
+assert(lastText().includes('<b>Mening safarlarim</b>'), 'the short keyboard label opens My trips');
+await say('✈️ Mening safarlarim'); show('My trips (bottom keyboard)'); // the label used before: a keyboard sent earlier is still on his screen
 assert(lastKb().includes('"nt"') && lastKb().includes('"mt"'), 'trips menu: new trip, all trips');
 await tap('mt'); show('all trips');
 assert(lastKb().includes(`tv:${tripId}`), 'trip list has a button per trip');
@@ -784,7 +792,7 @@ await say('Guanchjouga oyning oʻrtalarida, qaysi kuni arzon boʻlsa, borib keli
 assert(!/agent/i.test(lastText()) && lastText().includes('har bir variantda koʻrsatiladi') && lastText().includes('shunday yuboravering.'), 'search mode: baggage and optional lines without the agent');
 await tap(`cx:${status().id}`);
 await say('/help');
-assert(lastText().includes('reys va mehmonxona qidirish') && !/turagent/i.test(lastText()), 'search mode: help describes search, not an agent');
+assert(lastText().includes('Reys va mehmonxona qidirish') && !/turagent/i.test(lastText()), 'search mode: help describes search, not an agent');
 await say('/passport');
 assert(!/agent/i.test(lastText()), 'search mode: passport instructions do not mention an agent');
 await say('Istanbul again please, same as before, 23 kg');
@@ -798,8 +806,8 @@ assert(geminiCalls.includes('search+google') && status().status === 'offers', 's
 assert(lastText().includes('aviasales.uz/search/TAS1212IST15121?marker=12345') && lastText().includes('booking.com/searchresults.html?ss=Levent%2C+Istanbul') && !/ss=(Grand|Sisli|Levent\+Residence)/.test(lastText()) && !lastText().includes('uzairways.com') && !lastText().includes('grandlevent.example') && !lastText().includes('google.com'), 'options link to Aviasales (with the affiliate marker) and a Booking.com search of his area, never a hotel by name or page URLs Gemini wrote');
 assert(lastText().includes('Narxlar taxminiy'), 'without Aviasales data the card says the prices are approximate');
 assert(!lastText().includes('turkishairlines.com'), 'a bare home page (airline site with nothing filled in) is not shown');
-assert(lastText().includes('450 USD (✈️ 300 + 🏨 50/kecha)') && !/narxi nomaʼlum \(/.test(lastText()), 'only flight and hotel prices given: the total is computed (no "price unknown" next to prices)');
-assert(lastText().includes('1 450 USD (✈️ 412 + 🏨 346/kecha)'), 'the total is split into the flight (as on Aviasales) and the hotel per night');
+assert(lastText().includes('450 USD</b> (✈️ 300 + 🏨 50/kecha)') && !/narxi nomaʼlum \(/.test(lastText()), 'only flight and hotel prices given: the total is computed (no "price unknown" next to prices)');
+assert(lastText().includes('1 450 USD</b> (✈️ 412 + 🏨 346/kecha)'), 'the total is split into the flight (as on Aviasales) and the hotel per night');
 delete env.TRAVELPAYOUTS_MARKER;
 assert(!sent.slice(-6).some((x) => (x.p.text || '').includes('Bot → agent')), 'nothing is mirrored to an agent');
 assert(lastText().includes('ss=Levent%2C+Istanbul&amp;checkin=2026-12-12&amp;checkout=2026-12-15') && lastText().includes('nflt=oos%3D1'), 'hotel search: his area, the stay dates, only hotels with rooms for those dates');
@@ -829,6 +837,13 @@ assert(lastKb().includes(`bl:${sTrip}`) && !lastKb().includes('aw:'), 'card: boo
   const ro = JSON.parse(sqlite.prepare('SELECT offers FROM trips WHERE id = ?').get(r.id).offers);
   assert(status().status === 'offers' && r.gem.length === 0, 'real fares: flights and hotel links built in code (no Gemini call, nothing invented)');
   assert(ro.length === 2 && ro[0].airline === 'Uzbekistan Airways · HY 271' && lastText().includes('12-noyabr, 07:40') && lastText().includes('toʻgʻri reys') && lastText().includes('412 USD'), 'the option shows the real flight, its date and time, stops and price');
+  { // the look: each option is its own card, the hotels are a card, the recommended option's button is blue
+    const m = sent.filter((x) => x.method === 'sendMessage').at(-1).p, rec = JSON.parse(sqlite.prepare('SELECT recommended r FROM trips WHERE id = ?').get(r.id).r);
+    const btns = m.reply_markup.inline_keyboard.flat().filter((b) => (b.callback_data || '').startsWith('ch:'));
+    assert((m.text.match(/<blockquote><b>(⭐ )?\d-variant · [^<]+<\/b>/g) || []).length === ro.length && /<blockquote>🏨 <b>Mehmonxonalar<\/b>[\s\S]*5★<\/a>[\s\S]*<\/blockquote>/.test(m.text) && /🛫 Ketish: [^\n]+\n🛬 Qaytish: /.test(m.text),
+      'each option is a card (title and price in bold, departure and return lines); the hotels are a card');
+    assert(btns.length === ro.length && btns.every((b, i) => (i === rec ? b.style === 'primary' : !('style' in b))) && m.text.includes(`<b>⭐ ${ro[rec].label}`), 'the recommended option has a star and a blue button; the others are plain');
+  }
   assert(ro[1].airline === 'Turkish Airlines · TK 371' && lastText().includes('14-noyabr (+2), 09:15') && lastText().includes('17-noyabr (+2)') && lastText().includes('yaqin kunlardagi reyslar ham qoʻshildi'), 'one flight on his day: nearby days added, each date marked');
   assert(lastText().includes('aviasales.uz/search/TAS1211IST15111?marker=12345') && !lastText().includes('Bagaj:') && !lastText().includes('Bekor qilish:'), 'Aviasales link for exactly those dates; no guessed baggage or refund terms');
   assert(lastText().includes('ss=Istanbul&amp;checkin=2026-11-12&amp;checkout=2026-11-15') && lastText().includes('nflt=oos%3D1%3Bclass%3D5&amp;order=bayesian_review_score">5★</a>') && lastText().includes('class%3D4') && lastText().includes('Booking.com’da shu kunlar uchun'), 'hotels: Booking.com searches for his area and stay dates, by star level (no hotel names from Gemini)');
@@ -1059,7 +1074,9 @@ assert(nearFares.length === 2 && nearFares[0].depart === '2026-11-12T07:40' && n
   assert(!sent.slice(n0).some((x) => x.method === 'sendDocument'), "one user cannot open another user's document");
   // a ticket for another destination becomes its own trip, the booked one is untouched
   ticketDepart = '2027-01-10T08:00'; ticketBack = '2027-01-14T19:00';
+  ticketMisses = 1; const tc = geminiCalls.filter((c) => c === 'parseTicket').length; // real case: the first reading found no flights on a clear ticket
   await update({ message: { message_id: ++msgId, from: owner, chat: { id: 111, type: 'private' }, caption: 'chiptam', document: { file_id: 'TICKET9', file_name: 't9.pdf', mime_type: 'application/pdf', file_size: 30000 } } });
+  assert(geminiCalls.filter((c) => c === 'parseTicket').length === tc + 2 && !lastText().includes(O.uz.ticketNoTrip), 'a ticket read as "no flights" is read once more, and the second reading is used');
   assert(sqlite.prepare('SELECT flight_at FROM trips WHERE id = ?').get(ob).flight_at === obRow.flight_at && status().id !== ob && status().status === 'booked', "a ticket that matches none of his trips does not change the booked one");
   env.AGENT_MODE = 'mock';
 }
@@ -1137,6 +1154,12 @@ assert(nearFares.length === 2 && nearFares[0].depart === '2026-11-12T07:40' && n
   const { splitText } = await import('../src/telegram.js');
   const parts = splitText('a &amp; b '.repeat(1000), 3900);
   assert(parts.every((p) => p.length <= 3900 && !/&[a-z]*$/.test(p)), 'long messages are never cut inside an HTML entity');
+  // a long list of cards: a card open at the cut is closed there and opened again, so every part is valid on its own
+  const { checkTelegram } = await import('./telegram-rules.mjs');
+  const cards = 'Sarlavha\n' + Array.from({ length: 60 }, (_, i) => `<blockquote><b>${i + 1}-variant</b>\n${'x'.repeat(90)}\n<a href="https://a.example/?a=1&amp;b=2">havola</a></blockquote>`).join('\n');
+  const cp = splitText(cards, 3900);
+  assert(cp.length > 1 && cp.every((x) => checkTelegram('sendMessage', { text: x, parse_mode: 'HTML' }) === null) && cp.join('').split('variant').length === cards.split('variant').length,
+    'a long message of cards is split into parts Telegram accepts, with nothing lost');
   const { eventIcs } = await import('../src/files.js');
   const ics = new TextDecoder().decode(eventIcs({ id: 9, title: 'Juda uzun nomli uchrashuv '.repeat(6), start_at: Date.now(), all_day: 0 }, 18e6));
   assert(ics.split('\r\n').every((l) => new TextEncoder().encode(l).length <= 75), '.ics lines are folded to 75 octets');
