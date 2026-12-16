@@ -20,7 +20,10 @@ export function checkTelegram(method, p) {
     if (!p.text) return 'message text is empty';
     if (p.parse_mode === 'HTML') { const e = checkHtml(p.text); if (e) return e; }
   }
-  if (p.caption && p.caption.length > 1024) return 'caption is too long';
+  if (p.caption) { // 1024 characters as shown (tags and link addresses do not count)
+    if (p.parse_mode === 'HTML') { const e = checkHtml(p.caption); if (e) return e; }
+    if (p.caption.replace(/<[^>]+>/g, '').replace(/&(lt|gt|amp|quot);/g, 'x').length > 1024) return 'caption is too long';
+  }
   const rm = typeof p.reply_markup === 'string' ? JSON.parse(p.reply_markup) : p.reply_markup;
   for (const b of rm?.inline_keyboard?.flat() || []) {
     if (!b.text) return 'button text is empty';

@@ -21,6 +21,8 @@ import { tripIcs } from './files.js';
 import { officeKind, officeText } from './office.js';
 import { fileBytes, SAVED } from './archive.js';
 import { healthCheck } from './health.js';
+import { sendPicture } from './picture.js';
+import { optionsSvg, welcomeSvg, drawable } from './draw.js';
 import { O, AL, agentLang, PICK_TEXT, PICK_BUTTONS, COMMANDS, KB_TRIPS, KB_SEC } from './i18n.js';
 import { secMenu, importEvents, addEvent, changeEvent, eventsForRouter, addReminder, showAgenda, listReminders, doTranslate, doLetter, doRevise, handleSecCallback } from './secretary.js';
 
@@ -248,6 +250,13 @@ function statusText(env, L, lang, t) {
 export const mainKb = (L) => replyKb([[L.kbTrips, L.kbSec]]);
 const route = (L, t) => `${esc(t.fields.origin || L.origin)} → ${esc(t.fields.destination)}`;
 
+// The welcome: a banner (greeting and the two sections) with a few examples under it; as text if the picture fails.
+async function sendWelcome(env, chat, L, first = '') {
+  const M = modeL(env, L), lead = first ? `${first}\n\n` : '';
+  return (L.pic && await sendPicture(env, chat, 'welcome', () => welcomeSvg(L.pic), lead + M.helpShort, mainKb(L)))
+    || send(env, chat, lead + M.help, mainKb(L));
+}
+
 // ======================= language =======================
 
 const askLanguage = (env, chat) => send(env, chat, PICK_TEXT, kb(PICK_BUTTONS));
@@ -258,7 +267,7 @@ async function chooseLanguage(env, uid, chat, lang) {
   // The command menu in this chat follows the chosen language.
   await tg(env, 'setMyCommands', { commands: COMMANDS[lang], scope: { type: 'chat', chat_id: chat } }).catch((e) => reportError(env, e, 'setMyCommands'));
   const L = O[lang];
-  return send(env, chat, `${L.langSet}\n\n${modeL(env, L).help}`, mainKb(L));
+  return sendWelcome(env, chat, L, L.langSet);
 }
 
 // ======================= owner messages =======================
@@ -520,7 +529,7 @@ async function scheduleFlightReminders(env, t) {
 async function tripsMenu(env, uid, chat, L, lang) {
   const t = await activeTrip(env, uid);
   const rows = [[[L.btnNewTrip, 'nt'], [L.btnAllTrips, 'mt']]];
-  if (t) rows.unshift([[L.btnCurrentTrip, `tv:${t.id}`]]);
+  if (t) rows.unshift([[L.btnCurrentTrip, `tv:${t.id}`, 'primary']]);
   return send(env, chat, `${L.tripsTitle}\n\n${t ? statusText(env, L, lang, t) + '\n\n' : ''}${L.tripsHint}`, kb(rows));
 }
 
@@ -558,10 +567,50 @@ async function tripCard(env, chat, L, lang, t) {
   return send(env, chat, lines.join('\n'), kb(rows));
 }
 
-function offersMessage(env, t, L, lang) {
+// The options: a picture of the flights (draw.js) with the links and the hotels under it; the same as text when the
+// picture cannot be made (options written by Gemini have no exact times to draw, a name in letters the font lacks).
+async function offersMessage(env, t, L, lang) {
   const rows = t.offers.map((o, i) => [[`${i === t.recommended ? '★ ' : ''}${o.label} · ${money(o, lang)}`, `ch:${t.id}:${i}:${offersVer(t)}`, i === t.recommended ? 'primary' : '']]);
   rows.push([[L.btnOther, `ot:${t.id}`]]);
-  return send(env, t.owner_id, compareText(env, L, lang, t), kb(rows));
+  const pic = optionsPicture(L, lang, t);
+  return (pic && await sendPicture(env, t.owner_id, 'options', () => optionsSvg(pic), offersCaption(env, L, lang, t), kb(rows)))
+    || send(env, t.owner_id, compareText(env, L, lang, t), kb(rows));
+}
+
+// What the options picture shows; null when it cannot show these options truthfully.
+function optionsPicture(L, lang, t) {
+  const f = t.fields, n = Number(f.travelers) || 1, P = L.pic;
+  if (!P || !t.offers.length || !t.offers.every((o) => o.src === 'aviasales' && /T\d\d:\d\d/.test(o.outbound_datetime || ''))) return null;
+  const title = `${f.origin || L.origin} → ${f.destination || ''}`;
+  if (!drawable(title) || !t.offers.every((o) => drawable(o.airline))) return null;
+  return {
+    title, sub: `${datesLine(L, f, lang, '—')} · ${L.travelers}: ${n}`, tag: P.tag,
+    options: t.offers.map((o, i) => {
+      const [name, code] = String(o.airline || '').split(' · '), date = String(o.outbound || '').replace(/, \d\d:\d\d.*$/, '');
+      const arr = o.arrive_local || '', nextDay = arr && arr.slice(0, 10) !== o.outbound_datetime.slice(0, 10);
+      return {
+        n: i + 1, name, code: code || '', best: i === t.recommended,
+        price: Number(o.total_price).toLocaleString('en-US').replace(/,/g, ' ') + (o.currency && o.currency !== 'USD' ? ' ' + o.currency : ' $'), priceNote: n > 1 ? L.forPeople(n) : '',
+        dep: o.outbound_datetime.slice(11, 16), arr: arr.slice(11, 16), arrNote: nextDay ? dshort(arr, lang) : '',
+        dur: o.duration_min ? P.dur(Math.floor(o.duration_min / 60), o.duration_min % 60) : '', stops: o.stops || '', direct: o.transfers === 0,
+        date, dateOff: /\([+-]\d+\)/.test(date), back: o.return ? `${L.back}: ${o.return}` : '',
+      };
+    }),
+  };
+}
+
+// Under the picture: the links of each option, the hotels, why this one, where the prices come from.
+function offersCaption(env, L, lang, t) {
+  const f = t.fields, h = f.hotels, out = [`<b>${L.nOptions(t.offers.length)} · ${esc(f.destination)}</b> · ${t.code}`];
+  if (f.offers_note) out.push(`ℹ️ <i>${esc(f.offers_note)}</i>`);
+  out.push('', ...t.offers.map((o, i) => `${i === t.recommended ? '⭐ ' : ''}<b>${esc(o.label)}</b> ${linksLine(env, L, t, o) || ''}`));
+  if (h && h.checkin && h.checkout) {
+    const link = (label, stars) => `<a href="${href(bookingComUrl(f, { date_out: h.checkin, date_back: h.checkout }, { stars }))}">${label}</a>`;
+    out.push('', `${L.hotelsShort(`${dshort(h.checkin, lang)} – ${dshort(h.checkout, lang)}`)} ${link('5★', 5)} · ${link('4★', 4)} · ${link('3★', 3)} · ${link(L.hotelsAll, null)}`, h.assumed ? L.hotelOneNight : null);
+  } else if (f.hotel_hint) out.push('', L.hotelNeedsDates);
+  if (t.recommended != null && t.reason && t.offers[t.recommended]) out.push('', `<i>${L.why(esc(t.offers[t.recommended].label))}: ${esc(t.reason)}</i>`);
+  out.push('', `<i>${L.pricesAviasales} ${L.fareTerms}</i>`);
+  return out.filter((x) => x !== null).join('\n');
 }
 
 // heardText: transcript of a voice note, when the router already made one.
@@ -676,7 +725,7 @@ async function ownerCommand(env, msg, text) {
     case '/start':
     case '/help':
     case '/menu':
-      return send(env, chat, modeL(env, L).help, mainKb(L));
+      return sendWelcome(env, chat, L);
     case '/today': { const d = localISODate(env); return showAgenda(env, uid, chat, L, lang, d, d); }
     case '/reminders': return listReminders(env, uid, chat, L, lang);
     case '/new': return send(env, chat, L.whereWhen);

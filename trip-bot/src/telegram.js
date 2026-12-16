@@ -59,7 +59,7 @@ export async function whileTyping(env, chatId, fn) {
 // Colours (apps from February 2026; older apps draw the same buttons plain): green = go ahead, red = cancel, set here
 // by what the button does (the start of its callback data). A third item sets it by hand: 'primary' (blue, the
 // recommended choice), 'success', 'danger', or '' for none.
-const STYLE = { ap: 'success', bk: 'success', ci: 'success', rd: 'success', ma: 'success', sr: 'primary', cx: 'danger', tx: 'danger', cy: 'danger' };
+const STYLE = { nt: 'success', ap: 'success', bk: 'success', ci: 'success', rd: 'success', ma: 'success', sr: 'primary', cx: 'danger', tx: 'danger', cy: 'danger' };
 export const kb = (rows) => ({ reply_markup: { inline_keyboard: rows.map((r) => r.map(([text, data, style]) => {
   if (/^https?:\/\//.test(data)) return { text, url: data };
   const s = style ?? STYLE[String(data).split(':')[0]];

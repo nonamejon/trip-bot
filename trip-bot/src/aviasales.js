@@ -194,7 +194,7 @@ export function buildOptions(env, f, fares, W, opt = {}) {
     let checkin = arr ? arr.slice(0, 10) : outDate;
     if (arr && +arr.slice(11, 13) < 8 && checkin > outDate) checkin = addDays(checkin, -1);
     const checkout = backDate && backDate > checkin ? backDate : addDays(checkin, 1);
-    return { checkin, checkout, stay_assumed: !backDate };
+    return { checkin, checkout, stay_assumed: !backDate, arrive_local: arr };
   };
   const durText = (m) => (m ? L.inAir(Math.floor(m / 60), m % 60) : null);
   const offers = pick.map((x, i) => {
@@ -211,7 +211,7 @@ export function buildOptions(env, f, fares, W, opt = {}) {
       outbound_datetime: x.depart, out_tz: x.depart_offset, return_datetime: x.back, return_tz: x.back_offset,
       date_out: outDate, date_back: backDate,
       ...stay(x, outDate, backDate),
-      transfers: x.transfers, flight_price: x.price_total, total_price: x.price_total, currency: 'USD', refund: 'unknown',
+      transfers: x.transfers, duration_min: x.duration_min || null, flight_price: x.price_total, total_price: x.price_total, currency: 'USD', refund: 'unknown',
       flight_link: aviasalesUrl(env, f, { date_out: outDate, date_back: backDate }),
     };
   });

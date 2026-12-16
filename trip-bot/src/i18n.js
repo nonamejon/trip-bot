@@ -249,7 +249,7 @@ export const AL = (env) => A[agentLang(env)];
 // ======================= sections: My trips and Personal secretary =======================
 
 Object.assign(O.uz, {
-  help: '<b>Assalomu alaykum!</b>\nMen sizning shaxsiy yordamchingizman.\n\n✈️ <b>Mening safarlarim</b>\nTuragent bilan aloqa, marshrutlar, bronlar, hujjatlar\n\n🗂 <b>Shaxsiy kotib</b>\nTaqvim, eslatmalar, tarjimalar, xatlar\n\nPastdagi tugmani bosing, yozing yoki ovozli xabar yuboring — oʻzbek, rus yoki ingliz tilida. Masalan:\n<blockquote>• Istanbulga 12–15-noyabr, ertalabki reys\n• Ertaga 15:00 da Hilton’da uchrashuv\n• Har kuni 8 da dori ichishni eslat\n• Bu matnni rus tiliga tarjima qil: …\n• Elchixonaga viza boʻyicha xat yoz</blockquote>\n/today — bugungi rejalar\n/reminders — eslatmalar\n/passport — pasport (shifrlangan)\n/uz · /ru — til',
+  help: '<b>Assalomu alaykum!</b>\nMen sizning shaxsiy yordamchingizman.\n\n✈️ <b>Mening safarlarim</b>\nTuragent bilan aloqa, marshrutlar, bronlar, hujjatlar\n\n🗂 <b>Shaxsiy kotib</b>\nTaqvim, eslatmalar, tarjimalar, xatlar\n\nPastdagi tugmani bosing, yozing yoki ovozli xabar yuboring — oʻzbek, rus yoki ingliz tilida. Masalan:\n<blockquote>• Istanbulga 12–15-noyabr, ertalabki reys\n• Ertaga 15:00 da Hilton’da uchrashuv\n• Har kuni 8 da dori ichishni eslat\n• Bu matnni rus tiliga tarjima qil: …\n• Elchixonaga viza boʻyicha xat yoz</blockquote>',
   kbTrips: '✈️ Safarlarim', kbSec: '🗂 Kotib',
   tripsTitle: '✈️ <b>Mening safarlarim</b>',
   tripsHint: 'Yangi safar uchun qayerga va qachon borishingizni yozing yoki ovozli xabar yuboring.',
@@ -305,7 +305,7 @@ Object.assign(O.uz, {
 });
 
 Object.assign(O.ru, {
-  help: '<b>Здравствуйте!</b>\nЯ ваш личный помощник.\n\n✈️ <b>Мои поездки</b>\nСвязь с турагентом, маршруты, брони, документы\n\n🗂 <b>Личный секретарь</b>\nКалендарь, напоминания, переводы, письма\n\nНажмите кнопку внизу, напишите или отправьте голосовое — на узбекском, русском или английском. Например:\n<blockquote>• Стамбул, 12–15 ноября, утренний рейс\n• Завтра в 15:00 встреча в Hilton\n• Напоминай каждый день в 8 выпить лекарство\n• Переведи на узбекский: …\n• Напиши письмо в посольство насчёт визы</blockquote>\n/today — планы на сегодня\n/reminders — напоминания\n/passport — паспорт (зашифрован)\n/uz · /ru — язык',
+  help: '<b>Здравствуйте!</b>\nЯ ваш личный помощник.\n\n✈️ <b>Мои поездки</b>\nСвязь с турагентом, маршруты, брони, документы\n\n🗂 <b>Личный секретарь</b>\nКалендарь, напоминания, переводы, письма\n\nНажмите кнопку внизу, напишите или отправьте голосовое — на узбекском, русском или английском. Например:\n<blockquote>• Стамбул, 12–15 ноября, утренний рейс\n• Завтра в 15:00 встреча в Hilton\n• Напоминай каждый день в 8 выпить лекарство\n• Переведи на узбекский: …\n• Напиши письмо в посольство насчёт визы</blockquote>',
   kbTrips: '✈️ Поездки', kbSec: '🗂 Секретарь',
   tripsTitle: '✈️ <b>Мои поездки</b>',
   tripsHint: 'Для новой поездки напишите или скажите голосом, куда и когда вам нужно.',
@@ -684,3 +684,15 @@ Object.assign(O.ru, {
 });
 O.uz.baggageOnAviasales = 'tarifga koʻra (Aviasales’da koʻrsatiladi)';
 O.ru.baggageOnAviasales = 'по тарифу (указан на Aviasales)';
+
+// The welcome with the picture: the greeting and the two sections are drawn on it, so the text under it is short.
+O.uz.helpShort = 'Pastdagi tugmani bosing, yozing yoki ovozli xabar yuboring — oʻzbek, rus yoki ingliz tilida. Masalan:\n<blockquote>• Istanbulga 12–15-noyabr, ertalabki reys\n• Ertaga 15:00 da Hilton’da uchrashuv\n• Har kuni 8 da dori ichishni eslat\n• Bu matnni rus tiliga tarjima qil: …\n• Elchixonaga viza boʻyicha xat yoz</blockquote>';
+O.ru.helpShort = 'Нажмите кнопку внизу, напишите или отправьте голосовое — на узбекском, русском или английском. Например:\n<blockquote>• Стамбул, 12–15 ноября, утренний рейс\n• Завтра в 15:00 встреча в Hilton\n• Напоминай каждый день в 8 выпить лекарство\n• Переведи на узбекский: …\n• Напиши письмо в посольство насчёт визы</blockquote>';
+// Words drawn on the pictures (draw.js).
+O.uz.pic = { hello: 'Assalomu alaykum!', sub: 'Shaxsiy yordamchingiz', tag: 'tavsiya', arrives: 'yetib borish',
+  tiles: [['Safarlarim', 'Reyslar, mehmonxonalar,', 'bronlar, hujjatlar'], ['Kotib', 'Taqvim, eslatmalar,', 'tarjimalar, xatlar']],
+  dur: (h, m) => `${h} soat${m ? ` ${m} daq` : ''}`, more: (n) => `+ yana ${n} ta` };
+O.ru.pic = { hello: 'Здравствуйте!', sub: 'Ваш личный помощник', tag: 'рекомендую', arrives: 'прилёт',
+  tiles: [['Поездки', 'Рейсы, отели,', 'брони, документы'], ['Секретарь', 'Календарь, напоминания,', 'переводы, письма']],
+  dur: (h, m) => `${h} ч${m ? ` ${m} мин` : ''}`, more: (n) => `+ ещё ${n}` };
+O.uz.hotelsShort = (dates) => `🏨 <b>Mehmonxonalar</b> · ${dates}:`; O.ru.hotelsShort = (dates) => `🏨 <b>Отели</b> · ${dates}:`;

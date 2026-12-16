@@ -2,6 +2,9 @@ name = "trip-bot"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
 
+# The fonts the bot draws its pictures with (src/png.js) are bundled as bytes.
+rules = [{ type = "Data", globs = ["**/*.otf"], fallthrough = true }]
+
 # Runs every minute: mock agent replies, agent-late reminders, flight reminders, closing finished trips.
 [triggers]
 crons = ["* * * * *"]

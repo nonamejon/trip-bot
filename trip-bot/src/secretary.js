@@ -1,6 +1,8 @@
 // Personal secretary: calendar, reminders, translations, letters, morning brief, phone-calendar feed.
 // Messages reach here from flow.js after the router (gemini.routeMessage) decides what they are for.
 
+import { sendPicture, fitsCaption } from './picture.js';
+import { yearSvg } from './draw.js';
 import {
   MIN, HOUR, DAY, one, all, run, claim, sendOrRelease, logEvent, esc, fmtLocal, hmLocal, localToUtc, localISODate, tz,
   setMode, strings, dayStart, addDaysISO, dayLabel, dshort, getTrip, isUser, userIds,
@@ -245,9 +247,11 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
   // An all-day range (a trip marked on his calendar) is one line, on its first day: not a line for every day of it
   // (a range already under way shows only in a month or year view).
   const found = await all(env, 'SELECT * FROM cal_events WHERE owner_id = ? AND start_at < ? AND (start_at >= ? OR (all_day = 1 AND end_at >= ?)) ORDER BY start_at', uid, to, from, from);
-  const evs = [];
+  const evs = [], marks = []; // marks: the days to colour in the calendar picture { from, to, title, when }
   for (const e of found) {
     const iso = localISODate(env, e.start_at);
+    const last = e.all_day && e.end_at > e.start_at ? localISODate(env, e.end_at) : iso;
+    marks.push({ from: iso, to: last, title: e.title, when: last !== iso ? `${dshort(iso, lang)} – ${dshort(last, lang)}` : `${dshort(iso, lang)}${e.all_day ? '' : ', ' + hmLocal(env, e.start_at)}` });
     if (e.all_day && e.end_at > e.start_at) {
       if (iso < fromISO && !long) continue;
       const line = `• ${dshort(iso, lang)} – ${dshort(localISODate(env, e.end_at), lang)}: ${esc(e.title)}`;
@@ -260,6 +264,7 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
   const repeats = [];
   const rems = await all(env, 'SELECT * FROM user_reminders WHERE owner_id = ? AND done = 0 AND due_at < ? ORDER BY due_at', uid, to);
   for (const r of rems) {
+    if (r.repeat === 'none' && r.due_at >= from) { const d = localISODate(env, r.due_at); marks.push({ from: d, to: d, title: r.text, when: `${dshort(d, lang)}, ${hmLocal(env, r.due_at)}` }); }
     if (long && r.repeat !== 'none') { repeats.push(`• 🔁 ${L.repeatWord[r.repeat] || ''}, ${hmLocal(env, r.due_at)} — ${esc(r.text)}`); continue; }
     for (let due = r.due_at, n = 0; due != null && due < to && n < 62; due = r.repeat === 'none' ? null : nextDue(env, due, r.repeat, r.anchor_day), n++) {
       if (due >= from) put(localISODate(env, due), due, `• ⏰ ${hmLocal(env, due)} ${esc(r.text)}${r.repeat !== 'none' ? ' 🔁' : ''}`);
@@ -273,9 +278,11 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
     const route = `${esc(f.origin || L.origin)} → ${esc(f.destination || '?')}`;
     if (t.flight_at) put(localISODate(env, t.flight_at), t.flight_at, `• ✈️ ${hmLocal(env, t.flight_at)} ${L.flightWord}: ${route} (${t.code})`);
     else if (isDate(f.date_from)) put(f.date_from, dayStart(env, f.date_from) - 2, `• ✈️ ${L.flightWord}: ${route} (${t.code})`);
+    const out = t.flight_at ? localISODate(env, t.flight_at) : isDate(f.date_from) ? f.date_from : null, back = isDate(f.date_to) && !f.one_way && f.date_to >= out ? f.date_to : out;
+    if (out && back >= fromISO && out <= toISO) marks.push({ from: out, to: back, title: `${f.origin || L.origin} → ${f.destination || '?'}`, when: back !== out ? `${dshort(out, lang)} – ${dshort(back, lang)}` : dshort(out, lang) });
     if (isDate(f.date_to) && !f.one_way) put(f.date_to, dayStart(env, f.date_to) - 1, `• 🛬 ${L.back}: ${esc(f.destination || '?')} → ${esc(f.origin || L.origin)} (${t.code})`);
   }
-  if (!days.size && !repeats.length) return null;
+  if (!days.size && !repeats.length) return long ? { text: null, events: [], marks } : null;
   const today = localISODate(env), tomorrow = addDaysISO(today, 1);
   if (long) { // one message: the repeating reminders, then each month with its days
     const out = [`<b>📅 ${dshort(fromISO, lang)} ${fromISO.slice(0, 4)} – ${dshort(toISO, lang)} ${toISO.slice(0, 4)}</b>`];
@@ -287,13 +294,13 @@ export async function agenda(env, uid, L, lang, fromISO, toISO) {
       for (const [, line, whole] of days.get(iso).sort((a, b) => a[0] - b[0])) out.push(whole || `• ${name}${dshort(iso, lang)}: ${line.replace(/^• /, '')}`);
     }
     if (!days.size) out.push('', L.agendaEmpty);
-    return { text: out.join('\n'), events: evs };
+    return { text: out.join('\n'), events: evs, marks };
   }
   const blocks = [...days.keys()].sort().map((iso) => {
     const name = iso === today ? `${L.today}, ` : iso === tomorrow ? `${L.tomorrow}, ` : '';
     return `<b>📅 ${name}${dayLabel(iso, lang)}</b>\n` + days.get(iso).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join('\n');
   });
-  return { text: blocks.join('\n\n'), events: evs };
+  return { text: blocks.join('\n\n'), events: evs, marks };
 }
 
 export async function showAgenda(env, uid, chat, L, lang, fromISO, toISO) {
@@ -301,7 +308,21 @@ export async function showAgenda(env, uid, chat, L, lang, fromISO, toISO) {
   const rows = [[[L.btnToday, 'ag:t'], [L.btnTomorrow, 'ag:m'], [L.btnWeek, 'ag:w'], [L.btnYear, 'ag:y']]];
   if (a) for (const e of a.events.slice(0, 6)) rows.push([[`🗑 ${e.all_day ? '' : hmLocal(env, e.start_at) + ' '}${short(e.title, 28)}`, `xd:${e.id}`]]);
   const range = fromISO === toISO ? dayLabel(fromISO, lang) : `${dayLabel(fromISO, lang)} – ${dayLabel(toISO, lang)}`;
-  return sendLong(env, chat, a ? a.text : `<b>📅 ${range}</b>\n${L.agendaEmpty}`, kb(rows));
+  const text = a?.text || `<b>📅 ${range}</b>\n${L.agendaEmpty}`;
+  // More than two weeks: the months as a picture with the marked days coloured, the list under it (or after it, if long).
+  if (a?.marks && L.pic && (Date.parse(toISO) - Date.parse(fromISO)) / 864e5 > 14) {
+    const months = [];
+    for (let y = +fromISO.slice(0, 4), m = +fromISO.slice(5, 7); months.length < 12 && `${y}-${String(m).padStart(2, '0')}` <= toISO.slice(0, 7); m === 12 ? (y++, m = 1) : m++) {
+      const name = L.monthName(`${y}-${String(m).padStart(2, '0')}`);
+      months.push({ y, m, name: m === 1 || !months.length ? name : name.replace(/ \d{4}$/, '') });
+    }
+    const full = (mo) => L.monthName(`${mo.y}-${String(mo.m).padStart(2, '0')}`);
+    const pic = { title: months.length > 1 ? `${full(months[0])} – ${full(months.at(-1))}` : full(months[0]), months, marks: a.marks.filter((k) => k.to >= fromISO && k.from <= toISO), today: localISODate(env), more: L.pic.more };
+    const under = fitsCaption(text);
+    const m = await sendPicture(env, chat, 'calendar', () => yearSvg(pic), under ? text : '', under ? kb(rows) : {});
+    if (m && under) return m;
+  }
+  return sendLong(env, chat, text, kb(rows));
 }
 
 // ======================= reminders =======================

@@ -109,3 +109,7 @@ The cron runs every minute. It delivers mock-agent replies, reminds a late agent
 - **Gemini model.** Check that `GEMINI_MODEL` is still a current model name in Google AI Studio before deploying. If it was retired, change it to the current Flash model.
 - **Cost.** One trip makes about 3 to 6 Gemini calls. The Cloudflare free plan covers the Worker, a cron trigger every minute, and D1 at this size. If a large voice note or PDF ever hits the free plan's CPU limit, the $5/month Workers plan removes it.
 - **Not built yet.** The personal-secretary and EAS sections from the original plan.
+
+## Pictures
+
+The flight options, the year calendar and the welcome are drawn by the bot as pictures (`src/draw.js`, `src/png.js`) and sent as photos, so they look the same in every Telegram app. If a picture cannot be drawn or sent, the same content goes as text. `PICTURES = "off"` in `wrangler.toml` turns pictures off. Preview after a change: `node scripts/preview.mjs <folder>`.

@@ -1,6 +1,7 @@
 // The bot checks itself once a day (and right after it is first deployed), on the things that have broken before:
 //   flights  real Aviasales fares for Tashkent–Istanbul (exact dates) and Tashkent–Guangzhou (flexible), built into options
 //   archive  a 2.5 MB test file written to the database in pieces, read back, compared and deleted
+//   pictures the flight-options picture is drawn (the drawing library and fonts load in this runtime)
 //   gemini   one short call
 // A failure alerts the maintainer (reportError), so a dead token or a full database is noticed before a user hits it.
 // The result is kept in the events table (action "health") and in the Worker's log; /health runs it on demand.
@@ -11,6 +12,7 @@ import { bookingComUrl } from './search.js';
 import { ensureArchive, fileBytes } from './archive.js';
 import { gemini } from './gemini.js';
 import { O } from './i18n.js';
+import { optionsSvg } from './draw.js';
 
 async function flights(env, f) {
   const fares = await fetchFares(env, f);
@@ -51,6 +53,12 @@ export async function healthCheck(env) {
     await check('flights Tashkent–Guangzhou (flexible)', () => flights(env, { origin_iata: 'TAS', destination_iata: 'CAN', destination_en: 'Guangzhou', window_from: addDaysISO(today, 20), window_to: addDaysISO(today, 34), date_flex: 'flex', one_way: true, travelers: 2 }));
   }
   await check('archive', () => archive(env));
+  if (env.PICTURES !== 'off') await check('pictures', async () => { // the drawing library and fonts load and draw in this runtime
+    const png = await (env.toPng || (await import('./png.js')).toPng)(optionsSvg({ title: 'Toshkent → Istanbul', sub: 'self-check', tag: 'tavsiya',
+      options: [{ n: 1, name: 'Uzbekistan Airways', code: 'HY 271', price: '300 $', dep: '07:40', arr: '10:00', dur: '5 soat 20 daq', stops: 'toʻgʻri reys', direct: true, date: '1-mart', best: true }] }));
+    if (!(png?.length > 5000) || png[1] !== 80) throw new Error('the options picture did not come out as a PNG');
+    return `ok: ${Math.round(png.length / 1024)} KB`;
+  });
   await check('gemini', async () => {
     const r = await gemini(env, { prompt: 'Reply with the single word: ok', thinking: 'low', timeoutMs: 20000 });
     if (!/ok/i.test(r)) throw new Error('unexpected reply: ' + r.slice(0, 80));

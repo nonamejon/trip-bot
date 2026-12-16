@@ -17,6 +17,7 @@ import { checkTelegram } from './telegram-rules.mjs';
 const [assets = '.', outDir = '.', only = ''] = process.argv.slice(2);
 fs.mkdirSync(outDir, { recursive: true });
 if (!process.env.GEMINI_API_KEY) { console.error('Set GEMINI_API_KEY'); process.exit(1); }
+import { nodePng } from './png-node.mjs';
 const REAL_TG = process.env.TG_REAL === '1' && process.env.TELEGRAM_TOKEN && process.env.OWNER_ID;
 const asset = (name) => (fs.existsSync(`${assets}/${name}`) ? new Uint8Array(fs.readFileSync(`${assets}/${name}`)) : null);
 
@@ -46,6 +47,7 @@ const env = {
   TELEGRAM_TOKEN: 'TOKEN', GEMINI_API_KEY: process.env.GEMINI_API_KEY, WEBHOOK_SECRET: 'sec', PUBLIC_URL: 'https://bot.example',
   TRAVELPAYOUTS_TOKEN: process.env.TRAVELPAYOUTS_TOKEN || 'stub', TRAVELPAYOUTS_MARKER: '800005',
   PASSPORT_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
+  toPng: nodePng, // the same drawing library as the Worker
 };
 
 // ---------- fares shaped like the real API's (used when there is no token here) ----------
@@ -103,6 +105,7 @@ globalThis.fetch = async (url, init = {}) => {
   const form = init.body instanceof FormData;
   const p = form ? Object.fromEntries([...init.body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : `<file ${v.name} ${v.size}B ${v.type}>`])) : JSON.parse(init.body || '{}');
   const rec = { method, p, at: Date.now() };
+  if (form && method === 'sendPhoto') rec.img = Buffer.from(await init.body.get('photo').arrayBuffer()).toString('base64'); // shown in the transcript
   sent.push(rec);
   const problem = checkTelegram(method, p);
   if (problem) { tgErrors.push(`rules: ${method}: ${problem}`); rec.problem = problem; }
@@ -112,7 +115,10 @@ globalThis.fetch = async (url, init = {}) => {
     const j = await realSend(method, () => {
       if (form) {
         const fd = new FormData();
-        for (const [k, v] of init.body.entries()) fd.append(k, k === 'chat_id' ? process.env.OWNER_ID : v, ...(typeof v === 'string' ? [] : [v.name]));
+        for (const [k, v] of init.body.entries()) {
+          if (k === 'reply_markup' && JSON.parse(v).keyboard) continue; // a bottom keyboard would change the maintainer's own chat
+          fd.append(k, k === 'chat_id' ? process.env.OWNER_ID : v, ...(typeof v === 'string' ? [] : [v.name]));
+        }
         fd.append('disable_notification', 'true');
         return { method: 'POST', body: fd };
       }
@@ -153,7 +159,7 @@ function record(label, ms, calls, mine) {
     const rm = typeof s.p.reply_markup === 'string' ? JSON.parse(s.p.reply_markup) : s.p.reply_markup;
     const rows = (rm?.inline_keyboard || []).map((r) => `<div class="row">${r.map((b) => `<span class="btn${b.url ? ' url' : ''}${b.style ? ' ' + b.style : ''}" title="${escH(b.url || b.callback_data || '')}">${escH(b.text)}${b.url ? ' ↗' : ''}</span>`).join('')}</div>`).join('');
     const kbd = (rm?.keyboard || []).map((r) => r.map((b) => `<span class="kbd">${escH(b.text)}</span>`).join('')).join('');
-    const body = s.p.text != null ? String(s.p.text).replace(/\n/g, '<br>') : `<i>📎 ${escH(s.method)} ${escH(String(s.p.document || s.p.photo || s.p.from_chat_id || ''))}</i>${s.p.caption ? '<br>' + String(s.p.caption).replace(/\n/g, '<br>') : ''}`;
+    const body = s.img ? `<img class="pic" src="data:image/png;base64,${s.img}">${s.p.caption ? '<div>' + String(s.p.caption).replace(/\n/g, '<br>') + '</div>' : ''}` : s.p.text != null ? String(s.p.text).replace(/\n/g, '<br>') : `<i>📎 ${escH(s.method)} ${escH(String(s.p.document || s.p.photo || s.p.from_chat_id || ''))}</i>${s.p.caption ? '<br>' + String(s.p.caption).replace(/\n/g, '<br>') : ''}`;
     const to = String(s.p.chat_id) === String(ME) ? '' : `<div class="to">to ${escH(s.p.chat_id)}</div>`;
     const bad = s.problem || (s.real && s.real !== 'accepted') ? `<div class="bad">${escH(s.problem || s.real)}</div>` : '';
     html.push(`<div class="bot">${to}${body}${rows ? `<div class="kb">${rows}</div>` : ''}${kbd ? `<div class="kbds">${kbd}</div>` : ''}${bad}<div class="meta">${String(s.p.text || s.p.caption || '').length} chars${s.real ? ' · Telegram: ' + escH(s.real) : ''}</div></div>`);
@@ -189,13 +195,14 @@ const trip = () => sqlite.prepare('SELECT * FROM trips ORDER BY id DESC LIMIT 1'
 const fields = () => JSON.parse(trip()?.fields || '{}');
 // Buttons of the newest message that has any with this prefix (among the last few messages).
 const lastButtons = (prefix) => {
-  for (const m of sent.filter((x) => x.method === 'sendMessage' && x.p.reply_markup?.inline_keyboard).slice(-4).reverse()) {
-    const hit = m.p.reply_markup.inline_keyboard.flat().map((b) => b.callback_data || b.url).filter((d) => d && d.startsWith(prefix));
+  const markup = (x) => (typeof x.p.reply_markup === 'string' ? JSON.parse(x.p.reply_markup) : x.p.reply_markup); // a photo's buttons arrive as text
+  for (const m of sent.filter((x) => (x.method === 'sendMessage' || x.method === 'sendPhoto') && markup(x)?.inline_keyboard).slice(-4).reverse()) {
+    const hit = markup(m).inline_keyboard.flat().map((b) => b.callback_data || b.url).filter((d) => d && d.startsWith(prefix));
     if (hit.length) return hit;
   }
   return [];
 };
-const lastText = () => sent.filter((x) => x.method === 'sendMessage').at(-1)?.p.text || '';
+const lastText = () => { const m = sent.filter((x) => x.method === 'sendMessage' || x.method === 'sendPhoto').at(-1)?.p; return m?.text || m?.caption || ''; };
 const notes = [];
 const expect = (cond, what) => { notes.push(`${cond ? 'OK   ' : 'WRONG'} ${what}`); html.push(`<div class="${cond ? 'ok' : 'wrong'}">${cond ? '✓' : '✗ WRONG:'} ${escH(what)}</div>`); console.log(`      ${cond ? 'OK   ' : 'WRONG'} ${what}`); };
 const want = (name) => !only || only.split(',').includes(name);
@@ -460,6 +467,7 @@ if (want('people')) {
 const css = `body{font:14px/1.38 -apple-system,Segoe UI,Roboto,sans-serif;background:#8ba6bf;margin:0;padding:10px;width:400px}
 h2{font-size:15px;background:#1f3a55;color:#fff;padding:6px 10px;border-radius:8px;margin:18px 0 8px}
 .me{background:#e1ffc7;margin:6px 0 6px 70px;padding:7px 10px;border-radius:12px 12px 2px 12px;white-space:pre-wrap;word-wrap:break-word}
+.pic{display:block;width:calc(100% + 20px);margin:-7px -10px 6px;border-radius:12px 12px 0 0}
 .bot{background:#fff;margin:6px 40px 6px 0;padding:7px 10px;border-radius:12px 12px 12px 2px;word-wrap:break-word}
 .sys{text-align:center;color:#fff;font-size:12px;margin:8px 0;background:#5b7893;border-radius:10px;padding:2px 8px}
 .kb{margin-top:6px}.row{display:flex;gap:4px;margin-top:4px}.btn{flex:1;text-align:center;background:#dbe7f2;border-radius:6px;padding:6px 4px;font-size:13px;color:#1f5b93}

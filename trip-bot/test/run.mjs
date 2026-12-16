@@ -9,6 +9,8 @@ import { checkTelegram } from './telegram-rules.mjs';
 import { O } from '../src/i18n.js';
 import { officeText } from '../src/office.js';
 import { deflateRawSync } from 'node:zlib';
+import { nodePng } from './png-node.mjs';
+import { clean, drawable } from '../src/draw.js';
 
 // ---------- fake clock ----------
 let NOW = Date.UTC(2026, 10, 2, 4, 0); // 09:00 Tashkent
@@ -29,7 +31,7 @@ class Stmt {
 }
 const env = {
   DB: { prepare: (s) => new Stmt(s) },
-  OWNER_ID: '111', ADMIN_ID: '222', AGENT_MODE: 'mock', SELF_CHECK: 'off', MOCK_MIRROR: 'true', MOCK_DELAY_MIN: '2',
+  OWNER_ID: '111', ADMIN_ID: '222', AGENT_MODE: 'mock', SELF_CHECK: 'off', PICTURES: 'off', MOCK_MIRROR: 'true', MOCK_DELAY_MIN: '2',
   GEMINI_MODEL: 'gemini-3.8-flash', AGENT_SLA_MIN: '240', NUDGE_MIN: '120', TZ_OFFSET_MIN: '300',
   TELEGRAM_TOKEN: 'TOKEN', GEMINI_API_KEY: 'KEY', WEBHOOK_SECRET: 'sec', PUBLIC_URL: 'https://bot.example', BRIEF_HOUR: '8',
   PASSPORT_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
@@ -177,6 +179,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (method === 'getWebhookInfo') result = { url: 'https://bot.example/telegram', allowed_updates: hookUpdates };
     if (method === 'setWebhook') hookUpdates = p.allowed_updates;
     if (method === 'sendMessage') result = { message_id: ++msgId, chat: { id: p.chat_id }, text: p.text };
+    if (method === 'sendPhoto') result = { message_id: ++msgId, chat: { id: p.chat_id }, photo: [{ file_id: 'PHOTO_' + msgId }] };
     if (method === 'sendDocument') result = { message_id: ++msgId, document: { file_id: 'FILE_' + msgId } };
     if (method === 'getFile') result = { file_path: 'f/' + encodeURIComponent(p.file_id) };
     if (tgGone && ['copyMessage', 'sendPhoto', 'sendDocument'].includes(method) && !(init.body instanceof FormData)) return new Response(JSON.stringify({ ok: false, description: 'Bad Request: message to copy not found' }));
@@ -298,7 +301,7 @@ await tap('lg:uz'); show('picked Uzbek');
 assert(sqlite.prepare('SELECT lang FROM prefs WHERE telegram_id = 111').get()?.lang === 'uz', 'language saved');
 assert(sent.some((x) => x.method === 'setMyCommands' && x.p.scope?.chat_id === 111 && x.p.commands[0].description === 'Asosiy menyu'), 'command menu set to Uzbek for this chat');
 assert(lastKb().includes('"✈️ Safarlarim"') && lastKb().includes('"🗂 Kotib"'), 'bottom keyboard shows the two sections, with labels short enough for a narrow screen');
-assert(lastText().includes('<b>Assalomu alaykum!</b>') && /<blockquote>• Istanbulga[\s\S]*<\/blockquote>\n\/today — bugungi rejalar\n\/reminders/.test(lastText()), 'welcome: a heading, the examples as one block, one command per line');
+assert(lastText().includes('<b>Assalomu alaykum!</b>') && /<blockquote>• Istanbulga[\s\S]*<\/blockquote>$/.test(lastText()) && !/\/today|\/reminders|\/passport/.test(lastText()), 'welcome (as text, when the picture is off): a heading, the examples as one block, no list of commands');
 await say('/passport AZIZBEK UBAYDULLAYEV, FA1234567, valid until 2031-05-01'); show('/passport');
 const trav = sqlite.prepare('SELECT passport_enc FROM travelers').get();
 assert(trav.passport_enc.startsWith('v1:') && !trav.passport_enc.includes('FA1234567'), 'passport stored encrypted');
@@ -847,6 +850,45 @@ assert(lastKb().includes(`bl:${sTrip}`) && !lastKb().includes('aw:'), 'card: boo
   assert(ro[1].airline === 'Turkish Airlines · TK 371' && lastText().includes('14-noyabr (+2), 09:15') && lastText().includes('17-noyabr (+2)') && lastText().includes('yaqin kunlardagi reyslar ham qoʻshildi'), 'one flight on his day: nearby days added, each date marked');
   assert(lastText().includes('aviasales.uz/search/TAS1211IST15111?marker=12345') && !lastText().includes('Bagaj:') && !lastText().includes('Bekor qilish:'), 'Aviasales link for exactly those dates; no guessed baggage or refund terms');
   assert(lastText().includes('ss=Istanbul&amp;checkin=2026-11-12&amp;checkout=2026-11-15') && lastText().includes('nflt=oos%3D1%3Bclass%3D5&amp;order=bayesian_review_score">5★</a>') && lastText().includes('class%3D4') && lastText().includes('Booking.com’da shu kunlar uchun'), 'hotels: Booking.com searches for his area and stay dates, by star level (no hotel names from Gemini)');
+  { // the options as a picture: the flights are drawn, the links, hotels and buttons sit under it; text if drawing fails
+    const photos = () => sent.filter((x) => x.method === 'sendPhoto'), p0 = photos().length;
+    env.PICTURES = 'on'; env.toPng = nodePng;
+    let n1 = sent.length;
+    await tap(`ov:${r.id}`); show('real fares: the options as a picture');
+    let m = sent.slice(n1).find((x) => x.method === 'sendPhoto')?.p, rm = m && JSON.parse(m.reply_markup);
+    const size = +(/<file (\d+)B image\/png>/.exec(m?.photo || '') || [])[1];
+    assert(m && size > 20000 && !sent.slice(n1).some((x) => x.method === 'sendMessage'), 'the options are sent as one picture (a real PNG), not as text');
+    assert(m.caption.includes('aviasales.uz/search/TAS1211IST15111?marker=12345') && m.caption.includes('class%3D5') && m.caption.includes('<b>1-variant</b>') && m.caption.includes('⭐') && m.caption.includes('Aviasales’dan') && m.caption.includes('yaqin kunlardagi reyslar ham qoʻshildi'),
+      'under the picture: each option with its Aviasales link, the hotel links, the note about nearby days, where the prices come from');
+    assert(rm.inline_keyboard.flat().filter((b) => (b.callback_data || '').startsWith('ch:')).length === ro.length && rm.inline_keyboard.flat().some((b) => b.style === 'primary'), 'the same choice buttons are under the picture');
+    assert(sqlite.prepare(`SELECT text FROM chat_log WHERE dir = 'out' ORDER BY id DESC`).get().text.startsWith('[picture: options]'), 'the picture and its text are in the chat log');
+    env.toPng = async () => { throw new Error('no drawing today'); };
+    n1 = sent.length;
+    await tap(`ov:${r.id}`); show('real fares: picture fails, text instead');
+    assert(!sent.slice(n1).some((x) => x.method === 'sendPhoto') && lastText().includes('12-noyabr, 07:40') && sqlite.prepare(`SELECT COUNT(*) c FROM events WHERE action = 'picture_failed'`).get().c === 1, 'drawing failed: the same options arrive as text, and the failure is logged');
+    env.toPng = nodePng;
+    sqlite.prepare(`UPDATE trips SET fields = json_set(fields, '$.destination', '广州') WHERE id = ?`).run(r.id);
+    n1 = sent.length;
+    await tap(`ov:${r.id}`);
+    assert(!sent.slice(n1).some((x) => x.method === 'sendPhoto') && lastText().includes('广州'), 'a city in letters the font lacks: text, so nothing is shown cut');
+    sqlite.prepare(`UPDATE trips SET fields = json_set(fields, '$.destination', 'Istanbul') WHERE id = ?`).run(r.id);
+    assert(clean('Dubay ✈️ 🎉') === 'Dubay' && drawable('Toshkent → Istanbul') && drawable('Ташкент → Стамбул') && !drawable('广州'), 'pictures keep only letters the font has');
+    // welcome and the calendar
+    n1 = sent.length;
+    await say('/help'); show('welcome with the banner');
+    m = sent.slice(n1).find((x) => x.method === 'sendPhoto')?.p;
+    assert(m && /image\/png/.test(m.photo) && m.caption.includes('<blockquote>• Istanbulga') && !/\/today|\/passport/.test(m.caption) && JSON.parse(m.reply_markup).keyboard[0].length === 2, 'welcome: a banner with the examples under it, no list of commands, the two bottom buttons');
+    n1 = sent.length;
+    await tap('ag:y'); show('year as a picture');
+    const cal = sent.slice(n1).filter((x) => x.method === 'sendPhoto' || x.method === 'sendMessage');
+    assert(cal[0]?.method === 'sendPhoto' && /image\/png/.test(cal[0].p.photo) && (cal.length === 1 ? cal[0].p.caption.includes('📅') && !!cal[0].p.reply_markup : cal[1].method === 'sendMessage' && !!cal[1].p.reply_markup),
+      'year view: the months as a picture; the list under it, or right after it when it is long');
+    n1 = sent.length;
+    await tap('ag:w');
+    assert(!sent.slice(n1).some((x) => x.method === 'sendPhoto'), 'a week stays a plain list');
+    env.PICTURES = 'off'; delete env.toPng;
+    assert(photos().length === p0 + 3, 'three pictures in all: options, welcome, calendar');
+  }
   r = await realTrip('2026-11-12', null); show('real fares: no return date');
   assert(lastText().includes('12-noyabr – 13-noyabr') && lastText().includes('1 kecha koʻrsatildi') && lastText().includes('checkin=2026-11-12&amp;checkout=2026-11-13'), 'no return date: hotels and Booking.com for the arrival night, and it says so');
   r = await realTrip('2026-11-13', '2026-11-16'); show('real fares: nearest dates');
@@ -1183,8 +1225,10 @@ assert(alerts() === a0 + 1, 'a real error alerts at once');
 
 // The daily self-check: live fares, the archive and Gemini. A failure alerts the maintainer, once.
 {
-  env.TRAVELPAYOUTS_TOKEN = 'tp-test'; env.SELF_CHECK = 'on'; anyDateFares = true;
+  env.TRAVELPAYOUTS_TOKEN = 'tp-test'; env.SELF_CHECK = 'on'; anyDateFares = true; env.PICTURES = 'on'; env.toPng = nodePng;
   await say('/health'); show('/health');
+  assert(/pictures[\s\S]*ok: \d+ KB/.test(lastText()), '/health draws a picture too');
+  env.PICTURES = 'off'; delete env.toPng;
   assert(lastText().includes('All checks passed') && lastText().includes('Tashkent–Istanbul') && lastText().includes('read back identical') && lastText().includes('gemini'), '/health: flights, archive and Gemini are checked');
   const healthRuns = () => sqlite.prepare(`SELECT COUNT(*) c FROM events WHERE action = 'health' AND actor = 'cron' AND detail NOT LIKE 'started%'`).get().c;
   const h0 = healthRuns();
