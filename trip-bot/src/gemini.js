@@ -21,10 +21,25 @@ const style = (lang) => STYLE[lang] || STYLE.uz;
 // timeoutMs: how long one call may take. Writing tasks (letters, offers) can take 10-25 s on Gemini.
 // tools: e.g. [{ google_search: {} }] to let Gemini search the web (then no schema; it returns text).
 // thinkingBudget: a cap on thinking tokens instead of a level (a level alone sometimes runs to 6,000 tokens and 40 s).
+// Every field that may be null (and every list, which may be empty) must be written out. Left optional, gemini-4-hydrogen
+// skips fields the message does give: the time of a meeting, "daily", the target language (eval 2026-12-16: 6 of 80 wrong).
+// Nothing is forced to be invented: null and [] stay valid answers.
+export function strict(schema) {
+  if (!schema || typeof schema !== 'object') return schema;
+  const out = { ...schema };
+  if (out.items) out.items = strict(out.items);
+  if (out.properties) {
+    out.properties = Object.fromEntries(Object.entries(out.properties).map(([k, v]) => [k, strict(v)]));
+    const must = Object.entries(out.properties).filter(([, v]) => v.nullable || v.type === 'ARRAY').map(([k]) => k);
+    out.required = [...new Set([...(out.required || []), ...must])];
+  }
+  return out;
+}
+
 export async function gemini(env, { prompt, media = [], schema = null, temperature = 0.2, thinking = null, thinkingBudget = null, timeoutMs = 25000, tools = null }) {
   const parts = [{ text: prompt }, ...media.map((m) => ({ inline_data: { mime_type: m.mime, data: m.b64 } }))];
   const generationConfig = { temperature };
-  if (schema) { generationConfig.responseMimeType = 'application/json'; generationConfig.responseSchema = schema; }
+  if (schema) { generationConfig.responseMimeType = 'application/json'; generationConfig.responseSchema = strict(schema); }
   if (thinkingBudget != null) generationConfig.thinkingConfig = { thinkingBudget };
   else if (thinking) generationConfig.thinkingConfig = { thinkingLevel: thinking };
   const body = JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig, ...(tools ? { tools } : {}) });
