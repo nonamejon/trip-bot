@@ -40,6 +40,8 @@ export function checkRich(html) {
   }
   if (stack.length) return `rich: <${stack.at(-1)}> is not closed`;
   if (/<tg-button[^>]*>\s*<\/tg-button>/.test(html)) return 'rich: button text is empty';
+  // Seen on a phone (2026-12-17): a table cell that holds only an emoji is drawn several lines tall.
+  if (/<td[^>]*>(?:<\/?(?:b|i|mark)>)*\p{Extended_Pictographic}\uFE0F?(?:<\/?(?:b|i|mark)>)*<\/td>/u.test(html)) return 'rich: a table cell holds only an emoji';
   // House rule, not Telegram's: buttons end the message. Text under a row of buttons leaves a gap on both sides of it.
   if (html.includes('<tg-button-row>') && !html.trimEnd().endsWith('</tg-button-row>')) return 'rich: something is written under the last buttons';
   const rest = html.replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[a-zA-Z-]+(?:="[^"<>]*")?)*\s*\/?>/g, '');

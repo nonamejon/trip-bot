@@ -9,7 +9,7 @@
 
 import {
   MIN, HOUR, DAY, one, all, run, claim, StaleTrip, sendOrRelease, logEvent, getTrip, activeTrip, createTrip, saveTrip, setStatus, WITH_AGENT, OPEN, code,
-  fmtLocal, hmLocal, dshort, localToUtc, zonedToUtc, localISODate, addDaysISO, nights, esc, money, refundWord, b64, encrypt, decrypt,
+  fmtLocal, hmLocal, dshort, drange, localToUtc, zonedToUtc, localISODate, addDaysISO, nights, esc, money, refundWord, b64, encrypt, decrypt,
   getLang, setLang, setLook, strings, getMode, setMode, clearMode, logChat, recentChat, adminIds, isUser, loadMembers,
 } from './util.js';
 import { tg, tgUpload, send, sendRich, sendLong, typing, whileTyping, kb, replyKb, download } from './telegram.js';
@@ -44,6 +44,10 @@ const datesLine = (S, f, lang, Q = '?') => {
     : `${f.date_from ? dshort(f.date_from, lang) : Q} – ${f.date_to ? dshort(f.date_to, lang) : Q}${nights(f.date_from, f.date_to) != null ? ` (${S.nights(nights(f.date_from, f.date_to))})` : ''}`)
     + (f.date_flex ? ` · ${S.flexible}: ${f.date_flex}` : '');
 };
+// The same for a rich message, short enough for one line on a phone: "13–19-dekabr (6 kecha)".
+const datesShort = (S, f, lang, Q = '?', withNights = true) => (f.date_from && f.date_to && !f.one_way && !f.date_flex
+  ? drange(f.date_from, f.date_to, lang) + (withNights && nights(f.date_from, f.date_to) != null ? ` (${S.nights(nights(f.date_from, f.date_to))})` : '')
+  : datesLine(S, f, lang, Q));
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 // A date written in the message: 2027-02-04, 04.02, 4-fevral, 4 февраля.
 const DATED = /\d{4}-\d{2}-\d{2}|\b\d{1,2}[./]\d{1,2}\b|\b\d{1,2}\s*[-–]?\s*(yanv|fevr|mart|apr|may|iyun|iyul|avg|sent|okt|noy|dek|янв|фев|мар|апр|ма[йя]|июн|июл|авг|сен|окт|ноя|дек)/i;
@@ -193,7 +197,7 @@ async function sendBooked(env, chat, L, lang, t, lead, tail, markup = {}) {
   // under the picture: the title line and everything after the card (reminders, hints)
   const under = pic && `${lead}${parts[0].split('<blockquote>')[0].trim()}\n${parts[1].trim()}`;
   const html = pic && R.fromText(lead.trim()) + R.h(3, `✅ ${L.booked}`) + R.p(`<b>${esc(f.origin || L.origin)} → ${esc(f.destination || '?')}</b> · ${t.code}`)
-    + R.kv(pic.rows.map(([k, v]) => [esc(k), esc(v)])) + R.fromText(parts[1].trim()) + R.buttons(markup);
+    + R.kv(cardRows(L, lang, f, pic.rows)) + R.fromText(parts[1].trim()) + R.buttons(markup);
   return sendRich(env, chat, html, text, async () => (pic && await sendPicture(env, chat, 'booked', () => tripSvg(pic), under, markup, text)) || send(env, chat, text, markup));
 }
 
@@ -297,6 +301,10 @@ function tripPicture(L, t, heading, rows, more = {}) {
 }
 const stepsOf = (env, L, t) => { const M = modeL(env, L), cur = STEP_ORDER.indexOf(t.status); return STEP_ORDER.map((k, i) => ({ label: M.steps[k], state: i < cur ? 'done' : i === cur ? 'now' : 'next' })); };
 
+// A card's rows for a rich message: the dates in their short form and no "yoʻlda" before the flying time, so a value
+// stays on one line (a value that wraps also squeezes the labels' column).
+const cardRows = (L, lang, f, rows) => (rows || []).map(([k, v]) => [esc(k), esc(k === L.dates ? datesShort(L, f, lang, '—') : String(v).replace(/(yoʻlda|в пути) /, ''))]);
+
 // Where a trip stands: the route, its dates and the steps as a picture, else the same as text.
 const statusPicture = (env, L, lang, t) => tripPicture(L, t, L.pic?.current, [[L.dates, t.fields.date_from || t.fields.date_flex ? datesLine(L, t.fields, lang, '—') : '']],
   { badge: modeL(env, L).statusWord[t.status] || t.status, badgeColor: BADGE[t.status] || 'blue', steps: t.status === 'collecting' ? null : stepsOf(env, L, t) });
@@ -308,13 +316,32 @@ async function sendStatus(env, chat, L, lang, t) {
 // Where a trip stands, as a rich message: the route, its status and dates, the steps with tick boxes.
 function statusRich(env, L, lang, t) {
   const M = modeL(env, L), f = t.fields;
+  // What has been reached is ticked (a trip that is booked needs no list). The old steps named states ("waiting for
+  // your approval"), so a booked trip showed "Bron qilindi" with an empty box next to the word "bron qilindi".
+  const at = STEP_ORDER.indexOf(t.status);
   return R.h(3, `${esc(f.origin || L.origin)} → ${esc(f.destination || '?')}`)
-    + R.p([R.mark(esc(M.statusWord[t.status] || t.status)), t.code, f.date_from || f.date_flex ? esc(datesLine(L, f, lang, '—')) : ''].filter(Boolean).join(' · '))
-    + (t.status === 'collecting' ? '' : R.checklist(stepsOf(env, L, t).map((x) => ({ ...x, label: esc(x.label) }))))
+    + R.p([R.mark(esc(M.statusWord[t.status] || t.status)), f.date_from || f.date_flex ? esc(datesShort(L, f, lang, '—', false)) : '', t.code].filter(Boolean).join(' · '))
+    + (at >= 0 && at < 4 && L.miles ? R.checklist(L.miles.map((label, i) => ({ label, state: i < at ? 'done' : 'next' }))) : '')
     + (t.status === 'sent' && t.due_at && !isSearch(env) ? R.p(L.agentDue(fmtLocal(env, t.due_at, lang))) : '');
 }
 
 // The request card: as a picture with the questions under it, else as text. Missing items show "?".
+// The request card as a rich message (exported for the tests).
+export function draftRich(L, lang, t, ask, markup = {}) {
+  const f = t.fields, flex = !!f.date_flex;
+  // A missing item is a marked "?" (text, not the emoji: a cell holding only an emoji was drawn several lines tall on a
+  // phone, 2026-12-17). Only what he gave gets a row; the wishes he has not set share one small line under the table.
+  const Q = R.mark('?'), q = (v) => esc(v).replace(/❓/g, Q);
+  const unset = [!f.flight_pref && L.flight, !f.hotel && L.hotel, !f.budget && L.budget].filter(Boolean).map((x, i) => (i ? x.toLowerCase() : x));
+  return R.h(3, L.checkTitle) + R.kv([
+    [`📍 ${L.route}`, `${esc(f.origin || L.origin)} → ${f.destination ? esc(f.destination) : Q}`],
+    [`📅 ${L.dates}`, q(datesShort(L, f, lang, flex ? '—' : '❓'))],
+    [`👤 ${L.travelers}`, f.travelers ? esc(`${f.travelers}${f.traveler_names ? ` (${f.traveler_names})` : ''}`) : Q],
+    f.flight_pref ? [`✈️ ${L.flight}`, esc(f.flight_pref)] : null, f.baggage ? [`🧳 ${L.baggage}`, esc(f.baggage)] : null,
+    f.hotel ? [`🏨 ${L.hotel}`, esc(f.hotel)] : null, f.budget ? [`💰 ${L.budget}`, esc(f.budget)] : null, f.notes ? [`📝 ${L.notes}`, esc(f.notes)] : null,
+  ]) + R.fromText(ask) + R.footer([unset.length ? `${unset.join(', ')}: ${L.notSet}` : '', L.passportNote].filter(Boolean).join('\n')) + R.buttons(markup);
+}
+
 function sendDraft(env, chat, L, lang, t, ask, markup = {}) {
   const f = t.fields, flex = !!f.date_flex;
   const pic = tripPicture(L, t, L.checkTitle, [
@@ -324,14 +351,7 @@ function sendDraft(env, chat, L, lang, t, ask, markup = {}) {
   ]);
   const under = [`<b>${L.checkTitle}</b> · ${t.code}`, ask, L.passportNote ? `<i>${L.passportNote}</i>` : ''].filter(Boolean).join('\n\n');
   const text = draftText(L, lang, t) + (ask ? `\n\n${ask}` : '');
-  const Q = R.mark('❓'), q = (v) => esc(v).replace(/❓/g, Q);
-  const html = R.h(3, L.checkTitle) + R.kv([
-    [`📍 ${L.route}`, `${esc(f.origin || L.origin)} → ${f.destination ? esc(f.destination) : Q}`],
-    [`📅 ${L.dates}`, q(datesLine(L, f, lang, flex ? '—' : '❓'))],
-    [`👤 ${L.travelers}`, f.travelers ? esc(`${f.travelers}${f.traveler_names ? ` (${f.traveler_names})` : ''}`) : Q],
-    [`✈️ ${L.flight}`, esc(f.flight_pref || L.noPref)], [`🧳 ${L.baggage}`, f.baggage ? esc(f.baggage) : L.baggageByFare],
-    [`🏨 ${L.hotel}`, esc(f.hotel || L.noPref)], [`💰 ${L.budget}`, esc(f.budget || L.notSet)], f.notes ? [`📝 ${L.notes}`, esc(f.notes)] : null,
-  ]) + R.fromText(ask) + R.footer([t.code, L.passportNote].filter(Boolean).join(' · ')) + R.buttons(markup);
+  const html = draftRich(L, lang, t, ask, markup);
   return sendRich(env, chat, html, text, async () => (pic && await sendPicture(env, chat, 'request', () => tripSvg(pic), under, markup, text)) || send(env, chat, text, markup));
 }
 
@@ -656,7 +676,7 @@ async function tripCard(env, chat, L, lang, t) {
   ], { badge: L.statusWord[t.status] || t.status, badgeColor: BADGE[t.status] || 'blue' });
   const under = `<b>✈️ ${route(L, t)}</b> · ${t.code}${t.status === 'sent' && t.due_at && !isSearch(env) ? '\n' + L.agentDue(fmtLocal(env, t.due_at, lang)) : ''}`;
   const html = R.h(3, `✈️ ${route(L, t)}`) + R.p(`${R.mark(esc(L.statusWord[t.status] || t.status))} · ${t.code}`)
-    + R.kv((pic?.rows || []).map(([k, v]) => [esc(k), esc(v)])) + (t.status === 'sent' && t.due_at && !isSearch(env) ? R.p(L.agentDue(fmtLocal(env, t.due_at, lang))) : '') + R.buttons(kb(rows));
+    + R.kv(cardRows(L, lang, f, pic?.rows)) + (t.status === 'sent' && t.due_at && !isSearch(env) ? R.p(L.agentDue(fmtLocal(env, t.due_at, lang))) : '') + R.buttons(kb(rows));
   return sendRich(env, chat, pic ? html : '', lines.join('\n'), async () => (pic && await sendPicture(env, chat, 'trip', () => tripSvg(pic), under, kb(rows), lines.join('\n'))) || send(env, chat, lines.join('\n'), kb(rows)));
 }
 
@@ -670,42 +690,46 @@ async function offersMessage(env, t, L, lang) {
     || send(env, t.owner_id, text, kb(rows)));
 }
 
-// The options as a rich message: each option is its own block with its facts in a table and its own buttons
-// (choose, Aviasales, Booking.com) right under it; then the hotels, "other options" and where the prices come from.
+// The options as a rich message: each option is a small heading (number, price), two or three tight lines (flight,
+// out, back) and its own buttons right under it, so three options fit on one phone screen. Then the hotels,
+// where the prices come from, and "other options" last.
 function offersRich(env, L, lang, t) {
   const f = t.fields, n = Number(f.travelers) || 1, real = t.offers.some((o) => o.src === 'aviasales'), P = L.pic;
   if (!P) return '';
-  const out = [R.h(3, `${esc(f.origin || L.origin)} → ${esc(f.destination)}`), R.p(`${esc(datesLine(L, f, lang, '—'))} · ${L.travelers}: ${n} · ${t.code}`)];
+  const out = [R.h(3, `${esc(f.origin || L.origin)} → ${esc(f.destination)}`), R.p(`${esc(datesShort(L, f, lang, '—'))} · 👤 ${n} · ${t.code}`)];
   if (f.offers_note) out.push(R.quote(`ℹ️ ${esc(f.offers_note)}`));
+  const hm = (iso) => String(iso || '').slice(11, 16);
   t.offers.forEach((o, i) => {
-    const best = i === t.recommended;
+    const best = i === t.recommended, why = best && t.reason ? `<i>${L.why(esc(o.label))}: ${esc(t.reason)}</i>` : '';
     out.push(R.h(4, `${best ? '⭐ ' : ''}${esc(o.label)} · ${esc(money(o, lang))}${real ? (n > 1 ? ` (${L.forPeople(n)})` : '') : priceSplit(L, o)}${best ? ` ${R.mark(P.tag)}` : ''}`));
-    out.push(R.kv(real ? [
-      [`✈️ ${L.flight}`, esc([o.airline, o.stops].filter(Boolean).join(' · '))],
-      [`🛫 ${L.out}`, esc(o.outbound) + (o.arrive_local ? ` → ${o.arrive_local.slice(11, 16)}` : '')],
-      o.return ? [`🛬 ${L.back}`, esc(o.return)] : null,
+    const timed = o.src === 'aviasales' && /T\d\d:\d\d/.test(o.outbound_datetime || '');
+    out.push(R.lines(real ? [
+      `✈️ ${esc([o.airline, o.stops].filter(Boolean).join(' · '))}`,
+      // "18-dekabr, 07:35 → 11:35 · 5 soat": the date and time as the fare gives them, then the landing time and the time in the air
+      `🛫 ${esc(timed ? String(o.outbound).split(' · ')[0] : o.outbound)}${timed && o.arrive_local ? ` → ${hm(o.arrive_local)}` : ''}${timed && o.duration_min ? ` · ${P.dur(Math.floor(o.duration_min / 60), o.duration_min % 60)}` : ''}`,
+      o.return ? `🛬 ${esc(o.return)}` : null, why,
     ] : [
-      [`✈️ ${L.flight}`, esc([o.airline, o.outbound, o.stops].filter(Boolean).join(' · ') || L.notStated)],
-      o.return ? [`🛬 ${L.back}`, esc(o.return)] : null,
-      [`🏨 ${L.hotel}`, esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.notStated)],
-      o.baggage ? [`🧳 ${L.baggage}`, esc(o.baggage)] : null,
-      [`↩️ ${L.cancellation}`, esc(refundWord(o.refund, lang)) + (o.refund_note ? ` (${esc(o.refund_note)})` : '')],
+      `✈️ ${esc([o.airline, o.outbound, o.stops].filter(Boolean).join(' · ') || L.notStated)}`,
+      o.return ? `🛬 ${esc(o.return)}` : null,
+      `🏨 ${esc([o.hotel, o.distance].filter(Boolean).join(' · ') || L.notStated)}`,
+      o.baggage ? `🧳 ${esc(o.baggage)}` : null,
+      `↩️ ${esc(refundWord(o.refund, lang))}${o.refund_note ? ` (${esc(o.refund_note)})` : ''}`, why,
     ]));
     out.push(R.buttons(kb([[[`${best ? '★ ' : ''}${P.choose}`, `ch:${t.id}:${i}:${offersVer(t)}`, best ? 'primary' : ''], ...optionLinks(env, L, t, o)]])));
   });
-  if (t.recommended != null && t.reason && t.offers[t.recommended]) out.push(R.p(`<i>${L.why(esc(t.offers[t.recommended].label))}: ${esc(t.reason)}</i>`));
   const hh = f.hotels;
   if (real && hh && hh.checkin && hh.checkout) {
     const url = (stars) => bookingComUrl(f, { date_out: hh.checkin, date_back: hh.checkout }, { stars });
-    const [title, lead] = L.hotelsTitle(`${dshort(hh.checkin, lang)} – ${dshort(hh.checkout, lang)}`, esc(f.area_en || f.destination_en || f.destination || '')).split('\n');
-    out.push(R.details(title, R.p([lead, hh.assumed ? L.hotelOneNight : ''].filter(Boolean).join('\n')) + R.buttons(kb([[['5★', url(5)], ['4★', url(4)], ['3★', url(3)], [L.hotelsAll, url(null)]]]))));
+    const lead = L.hotelsTitle('', '').split('\n')[1];
+    out.push(R.h(4, L.hotelsShort(drange(hh.checkin, hh.checkout, lang)).replace(/<\/?b>/g, '').replace(/:$/, '')),
+      R.p([lead, hh.assumed ? L.hotelOneNight : ''].filter(Boolean).join('\n')),
+      R.buttons(kb([[['5★', url(5)], ['4★', url(4)], ['3★', url(3)], [L.hotelsAll, url(null)]]])));
   } else if (real && f.hotel_hint) out.push(R.p(L.hotelNeedsDates));
   if (real || t.offers.some((o) => o.flight_link || o.date_out)) out.push(R.footer(real ? `${L.pricesAviasales} ${L.fareTerms}` : f.price_source === 'aviasales' ? L.pricesAviasales : L.pricesApprox));
   out.push(R.buttons(kb([[[L.btnOther, `ot:${t.id}`]]]))); // buttons always end the message: nothing is written under them
   return out.join('');
 }
 
-// What the options picture shows; null when it cannot show these options truthfully.
 function optionsPicture(L, lang, t) {
   const f = t.fields, n = Number(f.travelers) || 1, P = L.pic;
   if (!P || !t.offers.length || !t.offers.every((o) => o.src === 'aviasales' && /T\d\d:\d\d/.test(o.outbound_datetime || ''))) return null;

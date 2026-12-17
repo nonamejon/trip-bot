@@ -180,6 +180,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (method === 'setWebhook') hookUpdates = p.allowed_updates;
     if (method === 'sendMessage') result = { message_id: ++msgId, chat: { id: p.chat_id }, text: p.text };
     if (method === 'sendRichMessage' && richDown) return new Response(JSON.stringify({ ok: false, description: 'Bad Request: RICH_MESSAGE_INVALID' }));
+    if (method === 'sendRichMessage' && process.env.DUMP_RICH) fs.appendFileSync(process.env.DUMP_RICH, p.rich_message.html + '\n\n'); // DUMP_RICH=<file>: every rich message, to read
     if (method === 'sendRichMessage') result = { message_id: ++msgId, chat: { id: p.chat_id }, rich_message: { blocks: [] } };
     if (method === 'sendPhoto') result = { message_id: ++msgId, chat: { id: p.chat_id }, photo: [{ file_id: 'PHOTO_' + msgId }] };
     if (method === 'sendDocument') result = { message_id: ++msgId, document: { file_id: 'FILE_' + msgId } };
@@ -910,10 +911,12 @@ assert(lastKb().includes(`bl:${sTrip}`) && !lastKb().includes('aw:'), 'card: boo
     env.RICH = 'on';
     await tap(`ov:${r.id}`); show('real fares: the options as a rich message');
     let html = richOf();
-    assert(html && !texts().length && (html.match(/<h4>/g) || []).length === ro.length && (html.match(/<tg-button type="callback_data"[^>]*data="ch:/g) || []).length === ro.length && /style="primary" data="ch:[^"]+">★ Tanlash/.test(html),
+    assert(html && !texts().length && (html.match(/<h4>(?!🏨)/g) || []).length === ro.length && (html.match(/<tg-button type="callback_data"[^>]*data="ch:/g) || []).length === ro.length && /style="primary" data="ch:[^"]+">★ Tanlash/.test(html),
       'options: one block per option, each with its own choose button inside the message; the recommended one is blue');
-    assert(html.includes('<tg-button type="url" url="https://www.aviasales.uz/search/TAS1211IST15111?marker=12345">Aviasales</tg-button>') && /<details open><summary>🏨 <b>Mehmonxonalar<\/b>[\s\S]*class%3D5[\s\S]*<\/details>/.test(html) && html.includes(`data="ot:${r.id}"`) && html.includes('<footer>'),
-      'options: Aviasales and Booking.com as buttons of that option, the hotels in a fold-out section, where the prices come from in the footer');
+    assert(!html.includes('<table') && (html.match(/<p>✈️ [^<]+<br>🛫 [^<]+<br>🛬 [^<]+/g) || []).length === ro.length && /🛫 12-noyabr, \d\d:\d\d( → \d\d:\d\d)?( · \d+ soat( \d+ daq)?)?</.test(html) && !/yoʻlda/.test(html),
+      'options: each one is three tight lines (flight, out with landing time and time in the air, back), not a table');
+    assert(html.includes('<tg-button type="url" url="https://www.aviasales.uz/search/TAS1211IST15111?marker=12345">Aviasales</tg-button>') && /<h4>🏨 Mehmonxonalar · 12–15-noyabr<\/h4><p>Booking\.com[^<]*<\/p><tg-button-row>[\s\S]*class%3D5/.test(html) && html.includes(`data="ot:${r.id}"`) && html.includes('<footer>') && html.trimEnd().endsWith('</tg-button-row>'),
+      'options: Aviasales and Booking.com as buttons of that option, the hotels under their own small heading with the dates in short, the price note above the last button');
     assert(sqlite.prepare(`SELECT text FROM chat_log WHERE dir = 'out' ORDER BY id DESC`).get().text.includes('12-noyabr, 07:40'), 'the chat log keeps the options as plain text');
     n1 = sent.length;
     await say('🗂 Kotib'); show('secretary section as a rich message');
@@ -922,7 +925,8 @@ assert(lastKb().includes(`bl:${sTrip}`) && !lastKb().includes('aw:'), 'card: boo
     n1 = sent.length;
     await say('✈️ Safarlarim'); show('trips section as a rich message');
     html = richOf();
-    assert(html && /<input type="checkbox" checked>/.test(html) && /<input type="checkbox"><b>/.test(html) && html.includes(`data="tv:${r.id}"`) && html.includes('<mark>'), 'trips section: the steps as a check list (done ones ticked, the current one bold), the status marked');
+    assert(html && /<input type="checkbox" checked>Soʻrov tasdiqlandi/.test(html) && /<input type="checkbox" checked>Variantlar topildi/.test(html) && /<input type="checkbox">Variant tanlandi/.test(html) && /<input type="checkbox">Bron qilindi/.test(html)
+      && html.includes(`data="tv:${r.id}"`) && /<mark>variantlar tayyor<\/mark> · 12–15-noyabr · /.test(html), 'trips section: what has been reached is ticked, what has not is not; the status marked, the dates in short');
     n1 = sent.length;
     await say('/reminders');
     assert(richOf()?.includes('<tg-button type="callback_data"') && !texts().length, 'any message with buttons carries them inside the message');
@@ -946,6 +950,20 @@ assert(lastKb().includes(`bl:${sTrip}`) && !lastKb().includes('aw:'), 'card: boo
     n1 = sent.length;
     await say('/rich'); await tap(`ov:${r.id}`);
     assert(richOf(), '/rich: back to rich messages');
+    // the trip card: a table whose values fit one line (short dates, no "yoʻlda"), labels that cannot break
+    n1 = sent.length;
+    await tap(`tv:${r.id}`); show('trip card as a rich message');
+    html = richOf();
+    assert(html && html.includes('<td>Sanalar</td><td align="right"><b>12–15-noyabr (3 kecha)</b></td>') && html.trimEnd().endsWith('</tg-button-row>'), 'trip card: the dates in short, the buttons last');
+    // the request card: only what he gave gets a row, a missing item is a marked "?" (never a cell with only an emoji)
+    const { draftRich } = await import('../src/flow.js'), { kb } = await import('../src/telegram.js'), { checkRich } = await import('./telegram-rules.mjs'), OO = O;
+    const card = draftRich(OO.uz, 'uz', { code: 'T-0099', fields: { origin: 'Toshkent', destination: 'Dubay', date_from: '2026-12-18', date_to: '2026-12-21' } }, 'Yoʻlovchilar soni?', kb([[['Tasdiqlash', 'ap:1']]]));
+    assert(checkRich(card) === null && card.includes('<td>📍&nbsp;Yoʻnalish</td>') && card.includes('<b>18–21-dekabr (3 kecha)</b>') && card.includes('<td>👤&nbsp;Yoʻlovchilar</td><td align="right"><b><mark>?</mark></b></td>')
+      && (card.match(/<tr>/g) || []).length === 3 && card.includes('<footer>Parvoz, mehmonxona, byudjet: belgilanmagan') && card.trimEnd().endsWith('</tg-button-row>'),
+      'request card: three rows, the missing one a marked "?", unset wishes in one small line, buttons last');
+    const full = draftRich(OO.uz, 'uz', { code: 'T-0099', fields: { origin: 'Toshkent', destination: 'Dubay', date_from: '2026-12-30', date_to: '2027-01-03', travelers: 2, flight_pref: 'ertalabki reys', hotel: '5 yulduz', budget: '2000 USD' } }, '', kb([[['Tasdiqlash', 'ap:1']]]));
+    assert(checkRich(full) === null && full.includes('<b>30-dekabr – 3-yanvar (4 kecha)</b>') && (full.match(/<tr>/g) || []).length === 6 && !full.includes('belgilanmagan'), 'request card: every wish he gave has its row; dates across two months stay in full');
+    assert(checkRich('<table compact><tr><td>a</td><td align="right"><b><mark>❓</mark></b></td></tr></table>') === 'rich: a table cell holds only an emoji', 'rule: a table cell with only an emoji is refused by the tests');
     env.RICH = 'off';
   }
   r = await realTrip('2026-11-12', null); show('real fares: no return date');

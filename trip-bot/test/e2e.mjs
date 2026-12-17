@@ -18,7 +18,10 @@ const [assets = '.', outDir = '.', only = ''] = process.argv.slice(2);
 fs.mkdirSync(outDir, { recursive: true });
 if (!process.env.GEMINI_API_KEY) { console.error('Set GEMINI_API_KEY'); process.exit(1); }
 import { nodePng } from './png-node.mjs';
-const REAL_TG = process.env.TG_REAL === '1' && process.env.TELEGRAM_TOKEN && process.env.OWNER_ID;
+// Real sends go to the maintainer written in wrangler.toml, never to an OWNER_ID from the environment: on 2026-12-17 a
+// session's OWNER_ID turned out to be a user's ID, and every "maintainer" test message had gone to that person.
+const MAINTAINER = /^OWNER_ID\s*=\s*"(\d+)"/m.exec(fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8'))?.[1];
+const REAL_TG = process.env.TG_REAL === '1' && process.env.TELEGRAM_TOKEN && MAINTAINER;
 const asset = (name) => (fs.existsSync(`${assets}/${name}`) ? new Uint8Array(fs.readFileSync(`${assets}/${name}`)) : null);
 
 // ---------- clock ----------
@@ -88,7 +91,7 @@ async function realSend(method, makeBody) {
     if (!j.ok && j.parameters?.retry_after) { await sleep((j.parameters.retry_after + 1) * 1000); continue; }
     if (j.ok && j.result?.message_id) {
       realStats.sent++; realStats.entities += (j.result.entities || j.result.caption_entities || []).length;
-      realFetch(`https://api.telegram.org/bot${process.env.TELEGRAM_TOKEN}/deleteMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.OWNER_ID, message_id: j.result.message_id }) }).catch(() => {});
+      realFetch(`https://api.telegram.org/bot${process.env.TELEGRAM_TOKEN}/deleteMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: MAINTAINER, message_id: j.result.message_id }) }).catch(() => {});
     } else if (!j.ok) realStats.failed++;
     return j;
   }
@@ -118,12 +121,12 @@ globalThis.fetch = async (url, init = {}) => {
         const fd = new FormData();
         for (const [k, v] of init.body.entries()) {
           if (k === 'reply_markup' && JSON.parse(v).keyboard) continue; // a bottom keyboard would change the maintainer's own chat
-          fd.append(k, k === 'chat_id' ? process.env.OWNER_ID : v, ...(typeof v === 'string' ? [] : [v.name]));
+          fd.append(k, k === 'chat_id' ? MAINTAINER : v, ...(typeof v === 'string' ? [] : [v.name]));
         }
         fd.append('disable_notification', 'true');
         return { method: 'POST', body: fd };
       }
-      const q = { ...p, chat_id: process.env.OWNER_ID, disable_notification: true };
+      const q = { ...p, chat_id: MAINTAINER, disable_notification: true };
       if (toMaintainer) delete q.reply_markup;
       return { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(q) };
     });

@@ -154,6 +154,11 @@ export function dshort(iso, lang = 'uz') {
   const [, m, d] = iso.slice(0, 10).split('-').map(Number);
   return dm(d, m - 1, normLang(lang));
 }
+// Two dates as shortly as they read well: "13–19-dekabr" within one month, else "30-dekabr – 3-yanvar".
+export function drange(a, b, lang = 'uz') {
+  const ok = (x) => /^\d{4}-\d{2}-\d{2}/.test(x || '');
+  return ok(a) && ok(b) && a.slice(0, 7) === b.slice(0, 7) && a.slice(0, 10) !== b.slice(0, 10) ? `${+a.slice(8, 10)}–${dshort(b, lang)}` : `${dshort(a, lang)} – ${dshort(b, lang)}`;
+}
 // "2026-11-12" or "2026-11-12T07:40" in the owner's local time -> UTC ms
 export function localToUtc(env, iso) {
   if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return null;

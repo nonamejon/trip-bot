@@ -34,11 +34,14 @@ export async function secMenu(env, uid, chat, L, lang) {
   return sendRich(env, chat, html, text, async () => (pic && await sendPicture(env, chat, 'secretary', () => agendaSvg(pic), L.secHint, rows, text)) || send(env, chat, text, rows));
 }
 
-// The days of a plan as rich blocks: the day as a small heading, its lines as a table (time, what, where).
+// The days of a plan as rich blocks: the day as a small heading, then one tight line per entry (time, what, where).
 const ICON = { reminder: '⏰ ', flight: '✈️ ' };
 function daysRich(days, labels) {
   return days.filter((d) => d.items.length).map((d) => (labels ? R.h(4, esc(d.label)) : '')
-    + R.table(d.items.map((it) => [`<b>${esc(it.time || '•')}</b>`, `${ICON[it.kind] || ''}${esc(it.title)}${it.note ? `<br><i>${esc(it.note)}</i>` : ''}`]))).join('');
+    + R.lines(d.items.map((it) => {
+      const span = /^\d\d:\d\d–\d\d:\d\d$/.test(it.note || ''); // "15:30–16:00" replaces the start time instead of repeating it
+      return `${span ? `<b>${esc(it.note)}</b> ` : it.time ? `<b>${esc(it.time)}</b> ` : ICON[it.kind] ? '' : '• '}${ICON[it.kind] || ''}${esc(it.title)}${it.note && !span ? ` · <i>${esc(it.note)}</i>` : ''}`;
+    }))).join('');
 }
 
 // What the plan picture shows: the days with their lines. Null when a title is in letters the font lacks.
@@ -341,7 +344,7 @@ export async function showAgenda(env, uid, chat, L, lang, fromISO, toISO) {
   // Rich: a year is one fold-out section per month; a day or a week is a table per day. Buttons inside the message.
   const html = !L.pic ? '' : long
     ? R.h(3, a?.title || `📅 ${esc(range)}`) + (a?.repeats?.length ? R.h(4, L.repeatsTitle) + R.list(a.repeats.map((x) => x.replace(/^• /, ''))) : '')
-      + (a?.months?.length ? a.months.map((mo, i) => R.details(`🗓 <b>${mo.name}</b>`, R.table(mo.rows), i < 3)).join('') : R.p(L.agendaEmpty)) + R.buttons(kb(rows))
+      + (a?.months?.length ? a.months.map((mo, i) => R.details(`🗓 <b>${mo.name}</b>`, R.lines(mo.rows.map(([day, what]) => `${day} · ${what}`)), i < 3)).join('') : R.p(L.agendaEmpty)) + R.buttons(kb(rows))
     : R.h(3, `📅 ${esc(dayTitle)}`) + (a?.days?.length ? daysRich(a.days, fromISO !== toISO) : R.p(L.agendaEmpty)) + R.buttons(kb(rows));
   return sendRich(env, chat, html, text, async () => {
     // More than two weeks: the months as a picture with the marked days coloured, the list under it (or after it, if long).
