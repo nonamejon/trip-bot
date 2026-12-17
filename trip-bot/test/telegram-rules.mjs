@@ -40,6 +40,8 @@ export function checkRich(html) {
   }
   if (stack.length) return `rich: <${stack.at(-1)}> is not closed`;
   if (/<tg-button[^>]*>\s*<\/tg-button>/.test(html)) return 'rich: button text is empty';
+  // House rule, not Telegram's: buttons end the message. Text under a row of buttons leaves a gap on both sides of it.
+  if (html.includes('<tg-button-row>') && !html.trimEnd().endsWith('</tg-button-row>')) return 'rich: something is written under the last buttons';
   const rest = html.replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[a-zA-Z-]+(?:="[^"<>]*")?)*\s*\/?>/g, '');
   if (/[<>]/.test(rest)) return 'rich: unescaped < or >';
   if (/&(?!(lt|gt|amp|quot|apos|nbsp|hellip|mdash|ndash|lsquo|rsquo|ldquo|rdquo|#\d+);)/.test(html)) return 'rich: unescaped &';

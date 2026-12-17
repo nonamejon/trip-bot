@@ -331,7 +331,7 @@ function sendDraft(env, chat, L, lang, t, ask, markup = {}) {
     [`👤 ${L.travelers}`, f.travelers ? esc(`${f.travelers}${f.traveler_names ? ` (${f.traveler_names})` : ''}`) : Q],
     [`✈️ ${L.flight}`, esc(f.flight_pref || L.noPref)], [`🧳 ${L.baggage}`, f.baggage ? esc(f.baggage) : L.baggageByFare],
     [`🏨 ${L.hotel}`, esc(f.hotel || L.noPref)], [`💰 ${L.budget}`, esc(f.budget || L.notSet)], f.notes ? [`📝 ${L.notes}`, esc(f.notes)] : null,
-  ]) + R.fromText(ask) + R.buttons(markup) + R.footer([t.code, L.passportNote].filter(Boolean).join(' · '));
+  ]) + R.fromText(ask) + R.footer([t.code, L.passportNote].filter(Boolean).join(' · ')) + R.buttons(markup);
   return sendRich(env, chat, html, text, async () => (pic && await sendPicture(env, chat, 'request', () => tripSvg(pic), under, markup, text)) || send(env, chat, text, markup));
 }
 
@@ -610,7 +610,7 @@ async function tripsMenu(env, uid, chat, L, lang) {
   if (t) rows.unshift([[L.btnCurrentTrip, `tv:${t.id}`, 'primary']]);
   const text = `${L.tripsTitle}\n\n${t ? statusText(env, L, lang, t) + '\n\n' : ''}${L.tripsHint}`;
   const pic = !L.pic ? null : !t ? { banner: true } : statusPicture(env, L, lang, t);
-  const html = (t ? statusRich(env, L, lang, t) : R.h(3, L.tripsTitle)) + R.buttons(kb(rows)) + R.footer(L.tripsHint);
+  const html = (t ? statusRich(env, L, lang, t) : R.h(3, L.tripsTitle)) + R.footer(L.tripsHint) + R.buttons(kb(rows));
   return sendRich(env, chat, html, text, async () => (pic && await sendPicture(env, chat, 'trips', () => (pic.banner ? bannerSvg({ title: L.pic.tiles[0][0], sub: L.pic.tripsSub }) : tripSvg(pic)), L.tripsHint, kb(rows), text))
     || send(env, chat, text, kb(rows)));
 }
@@ -698,10 +698,10 @@ function offersRich(env, L, lang, t) {
   if (real && hh && hh.checkin && hh.checkout) {
     const url = (stars) => bookingComUrl(f, { date_out: hh.checkin, date_back: hh.checkout }, { stars });
     const [title, lead] = L.hotelsTitle(`${dshort(hh.checkin, lang)} – ${dshort(hh.checkout, lang)}`, esc(f.area_en || f.destination_en || f.destination || '')).split('\n');
-    out.push(R.HR, R.details(title, R.p(lead) + R.buttons(kb([[['5★', url(5)], ['4★', url(4)], ['3★', url(3)], [L.hotelsAll, url(null)]]])) + (hh.assumed ? R.p(L.hotelOneNight) : '')));
+    out.push(R.details(title, R.p([lead, hh.assumed ? L.hotelOneNight : ''].filter(Boolean).join('\n')) + R.buttons(kb([[['5★', url(5)], ['4★', url(4)], ['3★', url(3)], [L.hotelsAll, url(null)]]]))));
   } else if (real && f.hotel_hint) out.push(R.p(L.hotelNeedsDates));
-  out.push(R.buttons(kb([[[L.btnOther, `ot:${t.id}`]]])));
   if (real || t.offers.some((o) => o.flight_link || o.date_out)) out.push(R.footer(real ? `${L.pricesAviasales} ${L.fareTerms}` : f.price_source === 'aviasales' ? L.pricesAviasales : L.pricesApprox));
+  out.push(R.buttons(kb([[[L.btnOther, `ot:${t.id}`]]]))); // buttons always end the message: nothing is written under them
   return out.join('');
 }
 

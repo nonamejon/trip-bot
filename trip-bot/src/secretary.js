@@ -30,7 +30,7 @@ export async function secMenu(env, uid, chat, L, lang) {
   // The section opens with today and tomorrow as a card, the examples under it.
   const today = localISODate(env), a = L.pic ? await agenda(env, uid, L, lang, today, addDaysISO(today, 1)).catch(() => null) : null;
   const pic = L.pic && agendaPicture(L, a, L.pic.sec, L.pic.soon), text = `${L.secTitle}\n\n${L.secHint}`;
-  const html = L.pic && R.h(3, L.secTitle) + (a?.days?.length ? daysRich(a.days, true) : R.p(`<i>${L.pic.soon}: ${L.agendaEmpty.toLowerCase()}</i>`)) + R.buttons(rows) + R.fromText(L.secHint);
+  const html = L.pic && R.h(3, L.secTitle) + (a?.days?.length ? daysRich(a.days, true) : R.p(`<i>${L.pic.soon}: ${L.agendaEmpty.toLowerCase()}</i>`)) + R.fromText(L.secHint) + R.buttons(rows);
   return sendRich(env, chat, html, text, async () => (pic && await sendPicture(env, chat, 'secretary', () => agendaSvg(pic), L.secHint, rows, text)) || send(env, chat, text, rows));
 }
 
